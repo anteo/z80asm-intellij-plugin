@@ -133,4 +133,68 @@ class Z80DefinitionToolWindowTest : BasePlatformTestCase() {
         val panel = Z80DefinitionToolWindowPanel(project, testRootDisposable)
         panel.showDefinition("mysubroutine", file)
     }
+
+    fun testSiblingImportDefinitionViewResolution() {
+        val fileA = myFixture.addFileToProject(
+            "module_a.asm",
+            """
+            MODULE_A_VER equ 2
+            routine_from_a:
+                ld a, 1
+                ret
+            """.trimIndent()
+        )
+
+        val fileB = myFixture.addFileToProject(
+            "module_b.asm",
+            """
+            call_a:
+                ld a, MODULE_A_VER
+                call routine_from_a
+                ret
+            """.trimIndent()
+        )
+
+        val topFile = myFixture.addFileToProject(
+            "main.asm",
+            """
+            include "module_a.asm"
+            include "module_b.asm"
+            """.trimIndent()
+        )
+
+        val panel = Z80DefinitionToolWindowPanel(project, testRootDisposable)
+
+        // Show definition of routine_from_a from the context of module_b.asm
+        panel.showDefinition("routine_from_a", fileB)
+
+        // Show definition of MODULE_A_VER from the context of module_b.asm
+        panel.showDefinition("MODULE_A_VER", fileB)
+
+        // Show definition of include file "module_a.asm" directly
+        panel.showDefinition("module_a.asm", topFile)
+    }
+
+    fun testTopFileDisplayAndAutoDetection() {
+        val topFile = myFixture.addFileToProject(
+            "root_main.z80",
+            """
+            include "sub.z80"
+            """.trimIndent()
+        )
+        val subFile = myFixture.addFileToProject(
+            "sub.z80",
+            """
+            sub_label:
+                ret
+            """.trimIndent()
+        )
+
+        val panel = Z80DefinitionToolWindowPanel(project, testRootDisposable)
+        panel.updateTopFileDisplay()
+
+        // Explicitly set top file
+        com.z80asm.plugin.settings.Z80ProjectSettings.getInstance(project).setMainFile(topFile.virtualFile)
+        panel.updateTopFileDisplay()
+    }
 }

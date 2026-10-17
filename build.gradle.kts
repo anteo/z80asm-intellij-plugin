@@ -98,6 +98,10 @@ tasks {
         }
     }
 
+    test {
+        maxHeapSize = "1024m"
+    }
+
     withType<Jar> {
         from("src/main/gen")
     }

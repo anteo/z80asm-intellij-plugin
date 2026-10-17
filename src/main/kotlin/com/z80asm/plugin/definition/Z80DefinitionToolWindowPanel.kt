@@ -8,6 +8,8 @@ import com.intellij.openapi.editor.EditorFactory
 import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.event.CaretEvent
 import com.intellij.openapi.editor.event.CaretListener
+import com.intellij.openapi.fileChooser.FileChooser
+import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent
@@ -32,6 +34,7 @@ import com.z80asm.plugin.Z80FileType
 import com.z80asm.plugin.navigation.Z80SymbolDefinition
 import com.z80asm.plugin.navigation.Z80SymbolResolver
 import com.z80asm.plugin.navigation.Z80SymbolType
+import com.z80asm.plugin.settings.Z80ProjectSettings
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.FlowLayout
@@ -49,6 +52,7 @@ class Z80DefinitionToolWindowPanel(
     private val headerPanel = JPanel(BorderLayout())
     private val symbolInfoLabel = JBLabel("No definition selected")
     private val locationLabel = JBLabel("")
+    private val topFileButton = JButton("Top: Auto")
     private val openInEditorButton = JButton("Open in Editor")
     private val autoSyncCheckBox = JBCheckBox("Auto-sync with Caret", true)
 
@@ -70,6 +74,7 @@ class Z80DefinitionToolWindowPanel(
 
         setupUI()
         setupEditorListeners()
+        updateTopFileDisplay()
         showPlaceholder()
     }
 
@@ -109,12 +114,19 @@ class Z80DefinitionToolWindowPanel(
         val rightControlsPanel = JPanel(FlowLayout(FlowLayout.RIGHT, 6, 2))
         rightControlsPanel.isOpaque = false
 
+        topFileButton.isFocusable = false
+        topFileButton.toolTipText = "Click to select or change the Top / Main assembly file for project-wide include resolution."
+        topFileButton.addActionListener {
+            chooseTopFile()
+        }
+
         openInEditorButton.isFocusable = false
         openInEditorButton.isEnabled = false
         openInEditorButton.addActionListener {
             navigateToCurrentDefinition()
         }
 
+        rightControlsPanel.add(topFileButton)
         rightControlsPanel.add(autoSyncCheckBox)
         rightControlsPanel.add(openInEditorButton)
 
@@ -136,13 +148,45 @@ class Z80DefinitionToolWindowPanel(
         add(centerContainer, BorderLayout.CENTER)
     }
 
+    fun updateTopFileDisplay() {
+        val settings = Z80ProjectSettings.getInstance(project)
+        val configured = settings.getMainVirtualFile()
+        if (configured != null) {
+            topFileButton.text = "Top: ${configured.name}"
+        } else {
+            val autoTop = Z80SymbolResolver.findTopFile(project, getActivePsiFile())
+            val name = autoTop?.name ?: "None"
+            topFileButton.text = "Top: Auto ($name)"
+        }
+    }
+
+    private fun chooseTopFile() {
+        val descriptor = FileChooserDescriptorFactory.createSingleFileDescriptor().withFileFilter { file ->
+            Z80SymbolResolver.isZ80VirtualFile(file)
+        }
+        descriptor.title = "Select Main / Top Z80 Assembly File"
+        descriptor.description = "Choose the root assembly file that imports all other modules."
+
+        val currentVf = Z80ProjectSettings.getInstance(project).getMainVirtualFile()
+        val chosen = FileChooser.chooseFile(descriptor, project, currentVf)
+        if (chosen != null) {
+            Z80ProjectSettings.getInstance(project).setMainFile(chosen)
+            updateTopFileDisplay()
+            // Refresh definition for current caret
+            val editor = FileEditorManager.getInstance(project).selectedTextEditor
+            if (editor != null && editor != currentEditor) {
+                checkCaretAndShowDefinition(editor, editor.caretModel.offset)
+            }
+        }
+    }
+
     fun showPlaceholder(message: String? = null) {
         val bgHex = colorToHex(UIUtil.getPanelBackground())
         val fgHex = colorToHex(UIUtil.getLabelForeground())
         val commentHex = colorToHex(JBColor.GRAY)
         val linkHex = colorToHex(JBColor(Color(0x02, 0x84, 0xC7), Color(0x38, 0xBD, 0xF8)))
 
-        val infoText = message ?: "Place the caret on a label, macro, equate, data definition, or include file in any Z80 file to view and edit its source in real-time."
+        val infoText = message ?: "Place the caret on a label, macro, equate, data definition, or include line in any Z80 file to view and edit its source in real-time."
 
         placeholderPane.text = """
             <html>
@@ -159,6 +203,8 @@ class Z80DefinitionToolWindowPanel(
                     <li><b>Macros:</b> Macro definitions (e.g. <code>macro MY_MACRO</code>)</li>
                     <li><b>Equates:</b> Constants & expressions (e.g. <code>SCREEN equ 0x4000</code>)</li>
                     <li><b>Data:</b> Byte and word tables (e.g. <code>db</code>, <code>dw</code>, <code>ds</code>)</li>
+                    <li><b>Imports:</b> Opening include directives (e.g. <code>include "defs.asm"</code>)</li>
+                    <li><b>Cross-Module:</b> Full resolution across Top File and imported sibling files.</li>
                     <li><b>Live Editing:</b> Any modifications made directly update the source file in real-time.</li>
                 </ul>
             </body>
@@ -183,6 +229,15 @@ class Z80DefinitionToolWindowPanel(
 
     fun showDefinition(symbolName: String, file: PsiFile? = null) {
         val activeFile = file ?: getActivePsiFile()
+
+        // 1. Direct file reference check
+        val fileRef = Z80SymbolResolver.findFileReference(project, activeFile, symbolName)
+        if (fileRef != null) {
+            showDefinition(fileRef, fileRef.name, Z80SymbolType.FILE)
+            return
+        }
+
+        // 2. Symbol definitions search (including cross-module include hierarchy)
         val defs = Z80SymbolResolver.findSymbolDefinitions(project, activeFile, symbolName)
         if (defs.isNotEmpty()) {
             val def = defs.first()
@@ -290,6 +345,7 @@ class Z80DefinitionToolWindowPanel(
             override fun selectionChanged(event: FileEditorManagerEvent) {
                 val file = event.newFile ?: return
                 if (autoSyncCheckBox.isSelected && isZ80File(file)) {
+                    updateTopFileDisplay()
                     val editor = FileEditorManager.getInstance(project).selectedTextEditor ?: return
                     if (editor != currentEditor) {
                         checkCaretAndShowDefinition(editor, editor.caretModel.offset)
@@ -329,16 +385,28 @@ class Z80DefinitionToolWindowPanel(
         if (text.isEmpty() || offset < 0 || offset > text.length) return
 
         val psiFile = getPsiFile(editor) ?: return
-        val elementAtOffset = psiFile.findElementAt(offset.coerceIn(0, (text.length - 1).coerceAtLeast(0)))
 
-        // 1. Check if caret is on a string/file reference
+        // 1. Check if caret is on an include directive line or file reference
+        val includeTarget = Z80SymbolResolver.findIncludeAtOffset(psiFile, offset)
+        if (includeTarget != null) {
+            val fileName = includeTarget.name
+            if (!fileName.equals(currentSymbolName, ignoreCase = true) || currentEditor == null) {
+                showDefinition(includeTarget, fileName, Z80SymbolType.FILE)
+            }
+            return
+        }
+
+        val elementAtOffset = psiFile.findElementAt(offset.coerceIn(0, (text.length - 1).coerceAtLeast(0)))
         if (elementAtOffset != null) {
             val elementText = elementAtOffset.text
-            val cleanPath = elementText.trim('\"', '\'', ' ', '\t')
-            if (cleanPath.isNotEmpty() && (cleanPath.endsWith(".z80") || cleanPath.endsWith(".asm") || cleanPath.endsWith(".asm80") || cleanPath.contains("."))) {
-                val targetFile = Z80SymbolResolver.findFileReference(project, psiFile, elementText)
+            val cleanPath = elementText.trim('\"', '\'', '<', '>', ' ', '\t')
+            if (cleanPath.isNotEmpty() && (cleanPath.endsWith(".z80") || cleanPath.endsWith(".asm") || cleanPath.endsWith(".asm80") || cleanPath.endsWith(".inc") || cleanPath.contains("."))) {
+                val targetFile = Z80SymbolResolver.findFileReference(project, psiFile, cleanPath)
                 if (targetFile != null) {
-                    showDefinition(targetFile, targetFile.name, Z80SymbolType.FILE)
+                    val fileName = targetFile.name
+                    if (!fileName.equals(currentSymbolName, ignoreCase = true) || currentEditor == null) {
+                        showDefinition(targetFile, fileName, Z80SymbolType.FILE)
+                    }
                     return
                 }
             }
@@ -400,9 +468,7 @@ class Z80DefinitionToolWindowPanel(
     }
 
     private fun isZ80File(file: VirtualFile): Boolean {
-        if (file.fileType == Z80FileType) return true
-        val ext = file.extension?.lowercase()
-        return ext == "z80" || ext == "asm" || ext == "asm80"
+        return Z80SymbolResolver.isZ80VirtualFile(file)
     }
 
     private fun releaseCurrentEditor() {

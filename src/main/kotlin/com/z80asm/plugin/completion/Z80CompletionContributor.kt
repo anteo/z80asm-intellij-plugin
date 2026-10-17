@@ -33,14 +33,20 @@ class Z80CompletionContributor : CompletionContributor() {
                         return
                     }
 
-                    // Add user-defined symbols (labels, macros, constants, data) from current file
+                    // Add user-defined symbols (labels, macros, constants, data) from current file and include hierarchy
                     val file = parameters.position.containingFile ?: parameters.originalFile
                     if (file != null) {
-                        val defs = com.z80asm.plugin.navigation.Z80SymbolResolver.getAllDefinitionsInFile(file)
-                        for (def in defs) {
-                            val builder = LookupElementBuilder.create(def.name)
-                                .withTypeText(def.description ?: def.type.name, true)
-                            result.addElement(builder)
+                        val orderedFiles = com.z80asm.plugin.navigation.Z80SymbolResolver.getIncludeOrderedFiles(file.project, file)
+                        val addedNames = mutableSetOf<String>()
+                        for (f in orderedFiles) {
+                            val defs = com.z80asm.plugin.navigation.Z80SymbolResolver.getAllDefinitionsInFile(f)
+                            for (def in defs) {
+                                if (addedNames.add(def.name)) {
+                                    val builder = LookupElementBuilder.create(def.name)
+                                        .withTypeText(def.description ?: def.type.name, true)
+                                    result.addElement(builder)
+                                }
+                            }
                         }
                     }
 

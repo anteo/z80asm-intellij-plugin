@@ -269,4 +269,110 @@ class Z80NavigationTest : BasePlatformTestCase() {
         myFixture.completeBasic()
         assertTrue(myFixture.editor.document.text.contains("call unique_routine_label"))
     }
+
+    fun testSiblingImportResolutionAcrossTopFile() {
+        // File A (constants.z80) imported before File B (player.z80) in main.z80
+        val constFile = myFixture.addFileToProject(
+            "constants.z80",
+            """
+            PLAYER_SPEED equ 4
+            MAX_LIVES = 3
+
+            init_constants:
+                ret
+            """.trimIndent()
+        )
+
+        val playerFile = myFixture.addFileToProject(
+            "player.z80",
+            """
+            update_player:
+                ld a, PLAYER_SPEED
+                call init_constants
+                ret
+            """.trimIndent()
+        )
+
+        val mainFile = myFixture.addFileToProject(
+            "main.z80",
+            """
+            include "constants.z80"
+            include "player.z80"
+
+            start:
+                call update_player
+                ret
+            """.trimIndent()
+        )
+
+        myFixture.openFileInEditor(playerFile.virtualFile)
+
+        val handler = Z80GotoDeclarationHandler()
+
+        // Test navigation on "PLAYER_SPEED" inside player.z80 (File B) -> resolves in constants.z80 (File A)
+        val speedOffset = playerFile.text.indexOf("ld a, PLAYER_SPEED") + "ld a, ".length
+        val speedElem = playerFile.findElementAt(speedOffset)
+        assertNotNull(speedElem)
+
+        val speedTargets = handler.getGotoDeclarationTargets(speedElem, speedOffset, myFixture.editor)
+        assertNotNull("Expected PLAYER_SPEED to be resolved in imported file A", speedTargets)
+        assertEquals(1, speedTargets!!.size)
+        assertEquals("PLAYER_SPEED", speedTargets[0].text)
+        assertEquals("constants.z80", speedTargets[0].containingFile.name)
+
+        // Test navigation on "init_constants" inside player.z80 (File B) -> resolves in constants.z80 (File A)
+        val initOffset = playerFile.text.indexOf("call init_constants") + "call ".length
+        val initElem = playerFile.findElementAt(initOffset)
+        assertNotNull(initElem)
+
+        val initTargets = handler.getGotoDeclarationTargets(initElem, initOffset, myFixture.editor)
+        assertNotNull("Expected init_constants to be resolved in imported file A", initTargets)
+        assertEquals(1, initTargets!!.size)
+        assertEquals("init_constants:", initTargets[0].text)
+        assertEquals("constants.z80", initTargets[0].containingFile.name)
+    }
+
+    fun testTopFileExplicitConfiguration() {
+        val constFile = myFixture.addFileToProject(
+            "lib_math.asm",
+            """
+            MATH_PI_APPROX equ 314
+            add_hl_de:
+                add hl, de
+                ret
+            """.trimIndent()
+        )
+
+        val entryFile = myFixture.addFileToProject(
+            "app_entry.asm",
+            """
+            include "lib_math.asm"
+            include "app_core.asm"
+            """.trimIndent()
+        )
+
+        val coreFile = myFixture.addFileToProject(
+            "app_core.asm",
+            """
+            calc:
+                ld a, MATH_PI_APPROX
+                call add_hl_de
+                ret
+            """.trimIndent()
+        )
+
+        // Set Top File explicitly in project settings
+        com.z80asm.plugin.settings.Z80ProjectSettings.getInstance(project).setMainFile(entryFile.virtualFile)
+
+        val ordered = Z80SymbolResolver.getIncludeOrderedFiles(project, coreFile)
+        assertTrue(ordered.any { it.name == "app_entry.asm" })
+        assertTrue(ordered.any { it.name == "lib_math.asm" })
+        assertTrue(ordered.any { it.name == "app_core.asm" })
+
+        // Check symbol resolution in app_core.asm
+        val defs = Z80SymbolResolver.findSymbolDefinitions(project, coreFile, "MATH_PI_APPROX")
+        assertTrue("Expected MATH_PI_APPROX to be found from lib_math.asm", defs.isNotEmpty())
+        assertEquals("MATH_PI_APPROX", defs[0].name)
+        assertEquals("lib_math.asm", defs[0].element.containingFile?.name)
+    }
 }

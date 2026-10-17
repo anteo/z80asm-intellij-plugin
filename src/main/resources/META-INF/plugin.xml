@@ -75,6 +75,12 @@
                 anchor="right"
                 factoryClass="com.z80asm.plugin.definition.Z80DefinitionToolWindowFactory"
                 canCloseContent="false"/>
+
+    <!-- Settings & State Services -->
+    <projectService serviceImplementation="com.z80asm.plugin.settings.Z80ProjectSettings"/>
+    <projectConfigurable instance="com.z80asm.plugin.settings.Z80SettingsConfigurable"
+                         id="com.z80asm.plugin.settings"
+                         displayName="Z80 Assembly"/>
   </extensions>
 
   <projectListeners>
