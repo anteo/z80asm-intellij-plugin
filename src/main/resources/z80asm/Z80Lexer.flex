@@ -32,7 +32,7 @@ Letter = [A-Za-z_]
 Digit = [0-9]
 HexDigit = [0-9A-Fa-f]
 Whitespace = [ \t\f]
-LineComment = ";" ~[\r\n\f]*
+LineComment = ";" [^\r\n\f]*
 BlockCommentStart = "/*"
 BlockCommentEnd = "*/"
 BlockComment = {BlockCommentStart} [^*] {BlockCommentEnd} | {BlockCommentStart} "*" {BlockCommentEnd}
@@ -42,9 +42,13 @@ Z80Instruction = LD | ADD | ADC | SUB | SBC | AND | XOR | OR | CP |
                  RLCA | RRCA | RLA | RRA |
                  RL | RR | RLC | RRC | SLA | SRA | SRL |
                  JP | JR | CALL | RET | RST |
-                 PUSH | POP | EX |
+                 PUSH | POP | EX | EXX |
                  NOP | HALT | STOP | DI | EI | IM |
                  OTIR | OTDR | INIR | INDR |
+                 OUTI | OUTD | INI | IND |
+                 LDI | LDIR | LDD | LDDR |
+                 CPI | CPIR | CPD | CPDR |
+                 DJNZ | NEG | RETI | RETN | RLD | RRD |
                  IN | OUT |
                  CB
 
@@ -55,9 +59,11 @@ Z80Directive = org | db | dw | ds | defb | defw | defm | defc |
                align | space | times | while | endwhile |
                export | import | public | readonly | readwrite
 
-Z80Register = A | B | C | D | E | H | L |
-             AF | BC | DE | HL |
-             SP | PC | I | R | IX | IY
+Z80Register = A | B | C | D | E | H | L | F |
+             AF | AF\' | BC | BC\' | DE | DE\' | HL | HL\' |
+             SP | PC | I | R | IX | IY |
+             IXH | IXL | IYH | IYL |
+             A\' | B\' | C\' | D\' | E\' | H\' | L\' | F\'
 
 %%
 

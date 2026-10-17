@@ -87,6 +87,56 @@ class Z80SimpleLexerTest {
     }
 
     @Test
+    fun testExAfAfPrime() {
+        val text = "EX AF, AF'"
+        val tokens = lex(text)
+        assertEquals(6, tokens.size)
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "EX"), tokens[0])
+        assertEquals(Pair(Z80Tokens.WHITESPACE.toString(), " "), tokens[1])
+        assertEquals(Pair(Z80Tokens.REGISTER.toString(), "AF"), tokens[2])
+        assertEquals(Pair(Z80Tokens.DELIMITER.toString(), ","), tokens[3])
+        assertEquals(Pair(Z80Tokens.WHITESPACE.toString(), " "), tokens[4])
+        assertEquals(Pair(Z80Tokens.REGISTER.toString(), "AF'"), tokens[5])
+    }
+
+    @Test
+    fun testExAfAfPrimeVariations() {
+        val tokens1 = lex("ex af, af'")
+        assertEquals(6, tokens1.size)
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "ex"), tokens1[0])
+        assertEquals(Pair(Z80Tokens.REGISTER.toString(), "af'"), tokens1[5])
+
+        val tokens2 = lex("EX AF,AF'")
+        assertEquals(5, tokens2.size)
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "EX"), tokens2[0])
+        assertEquals(Pair(Z80Tokens.WHITESPACE.toString(), " "), tokens2[1])
+        assertEquals(Pair(Z80Tokens.REGISTER.toString(), "AF"), tokens2[2])
+        assertEquals(Pair(Z80Tokens.DELIMITER.toString(), ","), tokens2[3])
+        assertEquals(Pair(Z80Tokens.REGISTER.toString(), "AF'"), tokens2[4])
+
+        val tokens3 = lex("exx")
+        assertEquals(1, tokens3.size)
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "exx"), tokens3[0])
+    }
+
+    @Test
+    fun testCharacterAndStringLiteralsPreserved() {
+        val text = "ld a, 'c'"
+        val tokens = lex(text).filter { it.first != Z80Tokens.WHITESPACE.toString() }
+        assertEquals(4, tokens.size)
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "ld"), tokens[0])
+        assertEquals(Pair(Z80Tokens.REGISTER.toString(), "a"), tokens[1])
+        assertEquals(Pair(Z80Tokens.DELIMITER.toString(), ","), tokens[2])
+        assertEquals(Pair(Z80Tokens.CHARACTER.toString(), "'c'"), tokens[3])
+
+        val stringText = "db 'hello'"
+        val strTokens = lex(stringText).filter { it.first != Z80Tokens.WHITESPACE.toString() }
+        assertEquals(2, strTokens.size)
+        assertEquals(Pair(Z80Tokens.DIRECTIVE.toString(), "db"), strTokens[0])
+        assertEquals(Pair(Z80Tokens.CHARACTER.toString(), "'hello'"), strTokens[1])
+    }
+
+    @Test
     fun testRestorePosition() {
         val text = "ld a, b"
         val lexer = Z80SimpleLexer()

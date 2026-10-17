@@ -208,6 +208,12 @@ class Z80SimpleLexer : Lexer() {
             while (pos < bufferEnd && (bufferSequence[pos].isLetterOrDigit() || bufferSequence[pos] == '_')) {
                 buffer.append(bufferSequence[pos++])
             }
+            if (pos < bufferEnd && bufferSequence[pos] == '\'') {
+                val candidate = (buffer.toString() + "'").uppercase()
+                if (Z80_REGISTERS.contains(candidate)) {
+                    buffer.append(bufferSequence[pos++])
+                }
+            }
             val word = buffer.toString()
             // Check for label (followed by colon)
             if (pos < bufferEnd && bufferSequence[pos] == ':') {
@@ -265,13 +271,18 @@ class Z80SimpleLexer : Lexer() {
             "INC", "DEC", "DAA", "CPL", "SCF", "CCF",
             "RLCA", "RRCA", "RLA", "RRA", "RL", "RR", "RLC", "RRC", "SLA", "SRA", "SRL",
             "JP", "JR", "CALL", "RET", "RST",
-            "PUSH", "POP", "EX", "NOP", "HALT", "STOP", "DI", "EI", "IM",
-            "IN", "OUT", "CB"
+            "PUSH", "POP", "EX", "EXX", "NOP", "HALT", "STOP", "DI", "EI", "IM",
+            "IN", "OUT", "CB", "DJNZ", "NEG", "RETI", "RETN", "RLD", "RRD",
+            "LDI", "LDIR", "LDD", "LDDR", "CPI", "CPIR", "CPD", "CPDR",
+            "INI", "INIR", "IND", "INDR", "OUTI", "OTIR", "OUTD", "OTDR",
+            "SLL", "SL1"
         )
 
         private val Z80_REGISTERS = setOf(
-            "A", "B", "C", "D", "E", "H", "L",
-            "AF", "BC", "DE", "HL", "SP", "PC", "I", "R", "IX", "IY"
+            "A", "B", "C", "D", "E", "H", "L", "F",
+            "AF", "BC", "DE", "HL", "SP", "PC", "I", "R", "IX", "IY",
+            "IXH", "IXL", "IYH", "IYL", "XH", "XL", "YH", "YL",
+            "AF'", "BC'", "DE'", "HL'", "A'", "F'", "B'", "C'", "D'", "E'", "H'", "L'"
         )
 
         private val Z80_DIRECTIVES = setOf(
