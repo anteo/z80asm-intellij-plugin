@@ -41,6 +41,13 @@
     <!-- Comments -->
     <lang.commenter language="Z80"
                     implementationClass="com.z80asm.plugin.Z80Commenter"/>
+
+    <!-- Syntax Highlighting -->
+    <lang.syntaxHighlighterFactory language="Z80"
+                                   implementationClass="com.z80asm.plugin.Z80SyntaxHighlighterFactory"/>
+
+    <!-- Color Settings -->
+    <colorSettingsPage implementation="com.z80asm.plugin.Z80ColorSettingsPage"/>
   </extensions>
 
 </idea-plugin>

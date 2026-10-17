@@ -13,150 +13,205 @@ data class Z80LexerPosition(private val _offset: Int, private val _state: Int) :
 
 class Z80SimpleLexer : Lexer() {
 
-    private var text = ""
+    private var bufferSequence: CharSequence = ""
     private var pos = 0
     private var buffer = StringBuilder()
     private var tokenType: IElementType? = null
     private var state = 0
+    private var bufferStart = 0
     private var bufferEnd = 0
+    private var tokenStart = 0
 
     override fun start(sequence: CharSequence, start: Int, end: Int, initialState: Int) {
-        this.text = sequence.toString()
+        this.bufferSequence = sequence
         this.pos = start
         this.state = initialState
-        this.bufferEnd = end
+        this.bufferStart = start
+        this.bufferEnd = Math.min(end, sequence.length)
         this.buffer.clear()
         this.tokenType = null
+        this.tokenStart = start
+        advance()
     }
 
     override fun getState(): Int = state
 
-    override fun getCurrentPosition(): LexerPosition = Z80LexerPosition(pos, state)
+    override fun getCurrentPosition(): LexerPosition = Z80LexerPosition(tokenStart, state)
 
     override fun restore(position: LexerPosition) {
-        this.pos = position.getOffset()
-        this.state = position.getState()
+        start(bufferSequence, position.offset, bufferEnd, position.state)
     }
 
-    override fun getBufferSequence(): CharSequence = text
+    override fun getBufferSequence(): CharSequence = bufferSequence
 
     override fun getBufferEnd(): Int = bufferEnd
 
     override fun getTokenType(): IElementType? = tokenType
 
-    override fun getTokenStart(): Int = if (buffer.length > 0) pos - buffer.length else pos
+    override fun getTokenStart(): Int = tokenStart
 
-    override fun getTokenEnd(): Int = pos
+    override fun getTokenEnd(): Int = if (pos > bufferEnd) bufferEnd else pos
 
     override fun getTokenText(): String = buffer.toString()
 
     override fun advance() {
         buffer.clear()
-        if (pos >= text.length) {
+        if (pos >= bufferEnd) {
             tokenType = null
             return
         }
 
-        // Skip whitespace
-        while (pos < text.length && text[pos].isWhitespace()) {
-            pos++
+        tokenStart = pos
+
+        // Whitespace (must produce tokens, not skip - IntelliJ lexers must cover entire range)
+        if (bufferSequence[pos].isWhitespace() && bufferSequence[pos] != '\n' && bufferSequence[pos] != '\r') {
+            while (pos < bufferEnd && bufferSequence[pos].isWhitespace() && bufferSequence[pos] != '\n' && bufferSequence[pos] != '\r') {
+                buffer.append(bufferSequence[pos++])
+            }
+            tokenType = Z80Tokens.WHITESPACE
+            return
         }
-        if (pos >= text.length) {
-            tokenType = null
+
+        // Newlines
+        if (bufferSequence[pos] == '\n' || bufferSequence[pos] == '\r') {
+            if (bufferSequence[pos] == '\r' && pos + 1 < bufferEnd && bufferSequence[pos + 1] == '\n') {
+                buffer.append(bufferSequence[pos++])
+                buffer.append(bufferSequence[pos++])
+            } else {
+                buffer.append(bufferSequence[pos++])
+            }
+            tokenType = Z80Tokens.NEWLINE
             return
         }
 
         // Line comment
-        if (text[pos] == ';') {
-            while (pos < text.length && text[pos] != '\n' && text[pos] != '\r') {
-                buffer.append(text[pos++])
+        if (bufferSequence[pos] == ';') {
+            while (pos < bufferEnd && bufferSequence[pos] != '\n' && bufferSequence[pos] != '\r') {
+                buffer.append(bufferSequence[pos++])
             }
             tokenType = Z80Tokens.COMMENT
             return
         }
 
         // Block comment
-        if (pos + 1 < text.length && text[pos] == '/' && text[pos + 1] == '*') {
-            buffer.append(text[pos++])
-            buffer.append(text[pos++])
-            while (pos < text.length) {
-                buffer.append(text[pos])
-                if (pos + 1 < text.length && text[pos] == '*' && text[pos + 1] == '/') {
-                    buffer.append(text[++pos])
+        if (pos + 1 < bufferEnd && bufferSequence[pos] == '/' && bufferSequence[pos + 1] == '*') {
+            buffer.append(bufferSequence[pos++])
+            buffer.append(bufferSequence[pos++])
+            while (pos < bufferEnd) {
+                if (pos + 1 < bufferEnd && bufferSequence[pos] == '*' && bufferSequence[pos + 1] == '/') {
+                    buffer.append(bufferSequence[pos++])
+                    buffer.append(bufferSequence[pos++])
                     break
                 }
-                pos++
+                buffer.append(bufferSequence[pos++])
             }
             tokenType = Z80Tokens.BLOCK_COMMENT
             return
         }
 
         // String
-        if (text[pos] == '"') {
-            buffer.append(text[pos++])
-            while (pos < text.length && text[pos] != '"') {
-                if (text[pos] == '\\' && pos + 1 < text.length) {
-                    buffer.append(text[pos++])
+        if (bufferSequence[pos] == '"') {
+            buffer.append(bufferSequence[pos++])
+            while (pos < bufferEnd && bufferSequence[pos] != '"') {
+                if (bufferSequence[pos] == '\\' && pos + 1 < bufferEnd) {
+                    buffer.append(bufferSequence[pos++])
+                    buffer.append(bufferSequence[pos++])
+                } else {
+                    buffer.append(bufferSequence[pos++])
                 }
-                buffer.append(text[pos++])
             }
-            if (pos < text.length) buffer.append(text[pos++])
+            if (pos < bufferEnd) buffer.append(bufferSequence[pos++])
             tokenType = Z80Tokens.STRING
             return
         }
 
         // Character
-        if (text[pos] == '\'') {
-            buffer.append(text[pos++])
-            while (pos < text.length && text[pos] != '\'') {
-                if (text[pos] == '\\' && pos + 1 < text.length) {
-                    buffer.append(text[pos++])
+        if (bufferSequence[pos] == '\'') {
+            buffer.append(bufferSequence[pos++])
+            while (pos < bufferEnd && bufferSequence[pos] != '\'') {
+                if (bufferSequence[pos] == '\\' && pos + 1 < bufferEnd) {
+                    buffer.append(bufferSequence[pos++])
+                    buffer.append(bufferSequence[pos++])
+                } else {
+                    buffer.append(bufferSequence[pos++])
                 }
-                buffer.append(text[pos++])
             }
-            if (pos < text.length) buffer.append(text[pos++])
+            if (pos < bufferEnd) buffer.append(bufferSequence[pos++])
             tokenType = Z80Tokens.CHARACTER
             return
         }
 
-        // Hex number
-        if (text[pos] == '$' && pos + 1 < text.length && isHexDigit(text[pos + 1])) {
-            buffer.append(text[pos++])
-            while (pos < text.length && isHexDigit(text[pos])) {
-                buffer.append(text[pos++])
+        // Hex number: $1234
+        if (bufferSequence[pos] == '$' && pos + 1 < bufferEnd && isHexDigit(bufferSequence[pos + 1])) {
+            buffer.append(bufferSequence[pos++])
+            while (pos < bufferEnd && isHexDigit(bufferSequence[pos])) {
+                buffer.append(bufferSequence[pos++])
             }
             tokenType = Z80Tokens.NUMBER
             return
         }
 
-        // Binary number
-        if (text[pos] == '%' && pos + 1 < text.length && (text[pos + 1] == '0' || text[pos + 1] == '1')) {
-            buffer.append(text[pos++])
-            while (pos < text.length && (text[pos] == '0' || text[pos] == '1')) {
-                buffer.append(text[pos++])
+        // Hex number: 0x1234
+        if (bufferSequence[pos] == '0' && pos + 1 < bufferEnd && (bufferSequence[pos + 1] == 'x' || bufferSequence[pos + 1] == 'X')) {
+            buffer.append(bufferSequence[pos++])
+            buffer.append(bufferSequence[pos++])
+            while (pos < bufferEnd && isHexDigit(bufferSequence[pos])) {
+                buffer.append(bufferSequence[pos++])
             }
             tokenType = Z80Tokens.NUMBER
             return
         }
 
-        // Decimal number
-        if (text[pos].isDigit()) {
-            while (pos < text.length && text[pos].isDigit()) {
-                buffer.append(text[pos++])
+        // Binary number: %1010 or 0b1010
+        if (bufferSequence[pos] == '%' && pos + 1 < bufferEnd && (bufferSequence[pos + 1] == '0' || bufferSequence[pos + 1] == '1')) {
+            buffer.append(bufferSequence[pos++])
+            while (pos < bufferEnd && (bufferSequence[pos] == '0' || bufferSequence[pos] == '1')) {
+                buffer.append(bufferSequence[pos++])
             }
             tokenType = Z80Tokens.NUMBER
+            return
+        }
+        if (bufferSequence[pos] == '0' && pos + 1 < bufferEnd && (bufferSequence[pos + 1] == 'b' || bufferSequence[pos + 1] == 'B')) {
+            buffer.append(bufferSequence[pos++])
+            buffer.append(bufferSequence[pos++])
+            while (pos < bufferEnd && (bufferSequence[pos] == '0' || bufferSequence[pos] == '1')) {
+                buffer.append(bufferSequence[pos++])
+            }
+            tokenType = Z80Tokens.NUMBER
+            return
+        }
+
+        // Decimal number or hex number ending with h (e.g. 0FFh, 100h)
+        if (bufferSequence[pos].isDigit()) {
+            while (pos < bufferEnd && isHexDigit(bufferSequence[pos])) {
+                buffer.append(bufferSequence[pos++])
+            }
+            if (pos < bufferEnd && (bufferSequence[pos] == 'h' || bufferSequence[pos] == 'H')) {
+                buffer.append(bufferSequence[pos++])
+            }
+            tokenType = Z80Tokens.NUMBER
+            return
+        }
+
+        // Directive starting with dot: .org
+        if (bufferSequence[pos] == '.' && pos + 1 < bufferEnd && (bufferSequence[pos + 1].isLetter() || bufferSequence[pos + 1] == '_')) {
+            buffer.append(bufferSequence[pos++])
+            while (pos < bufferEnd && (bufferSequence[pos].isLetterOrDigit() || bufferSequence[pos] == '_')) {
+                buffer.append(bufferSequence[pos++])
+            }
+            tokenType = Z80Tokens.DIRECTIVE
             return
         }
 
         // Identifier/keyword
-        if (text[pos].isLetter() || text[pos] == '_') {
-            while (pos < text.length && (text[pos].isLetterOrDigit() || text[pos] == '_')) {
-                buffer.append(text[pos++])
+        if (bufferSequence[pos].isLetter() || bufferSequence[pos] == '_') {
+            while (pos < bufferEnd && (bufferSequence[pos].isLetterOrDigit() || bufferSequence[pos] == '_')) {
+                buffer.append(bufferSequence[pos++])
             }
             val word = buffer.toString()
             // Check for label (followed by colon)
-            if (pos < text.length && text[pos] == ':') {
-                buffer.append(text[pos++])
+            if (pos < bufferEnd && bufferSequence[pos] == ':') {
+                buffer.append(bufferSequence[pos++])
                 tokenType = Z80Tokens.LABEL
                 return
             }
@@ -186,17 +241,17 @@ class Z80SimpleLexer : Lexer() {
         }
 
         // Operators and delimiters
-        when (text[pos]) {
+        when (bufferSequence[pos]) {
             '+', '-', '*', '/', '=', '<', '>', '!', '~', '^', '&', '|', '#' -> {
-                buffer.append(text[pos++])
+                buffer.append(bufferSequence[pos++])
                 tokenType = Z80Tokens.OPERATOR
             }
             ',', '(', ')', '[', ']', '{', '}' -> {
-                buffer.append(text[pos++])
+                buffer.append(bufferSequence[pos++])
                 tokenType = Z80Tokens.DELIMITER
             }
             else -> {
-                buffer.append(text[pos++])
+                buffer.append(bufferSequence[pos++])
                 tokenType = Z80Tokens.ERROR
             }
         }

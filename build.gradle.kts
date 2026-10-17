@@ -20,6 +20,8 @@ dependencies {
         intellijIdeaCommunity("2024.1")
         pluginVerifier()
     }
+    testImplementation(kotlin("test"))
+    testImplementation("junit:junit:4.13.2")
 }
 
 kotlin {
