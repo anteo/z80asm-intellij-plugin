@@ -29,6 +29,14 @@ object Z80SymbolResolver {
         currentFile: PsiFile?,
         symbolName: String
     ): List<PsiElement> {
+        return findSymbolDefinitions(project, currentFile, symbolName).map { it.element }
+    }
+
+    fun findSymbolDefinitions(
+        project: Project,
+        currentFile: PsiFile?,
+        symbolName: String
+    ): List<Z80SymbolDefinition> {
         val cleanName = normalizeSymbolName(symbolName)
         if (cleanName.isEmpty()) return emptyList()
 
@@ -36,7 +44,7 @@ object Z80SymbolResolver {
         if (currentFile != null) {
             val fileDefs = findDefinitionsInFile(currentFile, cleanName)
             if (fileDefs.isNotEmpty()) {
-                return fileDefs.map { it.element }
+                return fileDefs
             }
         }
 
@@ -55,7 +63,7 @@ object Z80SymbolResolver {
         }
 
         // Sort exact case matches first
-        return projectDefs.sortedByDescending { it.name == cleanName }.map { it.element }
+        return projectDefs.sortedByDescending { it.name == cleanName }
     }
 
     fun findDefinitionsInFile(file: PsiFile, symbolName: String): List<Z80SymbolDefinition> {
