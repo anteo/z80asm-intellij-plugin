@@ -57,6 +57,13 @@
     <lang.documentationProvider language="Z80"
                                 implementationClass="com.z80asm.plugin.documentation.Z80DocumentationProvider"/>
 
+    <!-- Go To Definition / Declaration Navigation -->
+    <gotoDeclarationHandler implementation="com.z80asm.plugin.navigation.Z80GotoDeclarationHandler"/>
+
+    <!-- Reference Contributor -->
+    <psi.referenceContributor language="Z80"
+                              implementation="com.z80asm.plugin.reference.Z80ReferenceContributor"/>
+
     <!-- Z80 Documentation Tool Window -->
     <toolWindow id="Z80 Documentation"
                 anchor="right"

@@ -33,6 +33,17 @@ class Z80CompletionContributor : CompletionContributor() {
                         return
                     }
 
+                    // Add user-defined symbols (labels, macros, constants, data) from current file
+                    val file = parameters.position.containingFile ?: parameters.originalFile
+                    if (file != null) {
+                        val defs = com.z80asm.plugin.navigation.Z80SymbolResolver.getAllDefinitionsInFile(file)
+                        for (def in defs) {
+                            val builder = LookupElementBuilder.create(def.name)
+                                .withTypeText(def.description ?: def.type.name, true)
+                            result.addElement(builder)
+                        }
+                    }
+
                     result.addAllElements(ALL_LOOKUP_ELEMENTS)
                 }
             }

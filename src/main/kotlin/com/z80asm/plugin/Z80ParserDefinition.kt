@@ -15,11 +15,13 @@ import com.z80asm.plugin.psi.Z80FileImpl
 
 object Z80ParserDefinition : ParserDefinition {
 
+    private val FILE = IFileElementType(Z80Language)
+
     override fun createParser(project: Project): PsiParser = Z80Parser()
 
     override fun createLexer(project: Project?): Lexer = Z80SimpleLexer()
 
-    override fun getFileNodeType(): IFileElementType = IFileElementType(Z80Language)
+    override fun getFileNodeType(): IFileElementType = FILE
 
     override fun getCommentTokens(): TokenSet = TokenSet.create(Z80Tokens.COMMENT, Z80Tokens.BLOCK_COMMENT)
 

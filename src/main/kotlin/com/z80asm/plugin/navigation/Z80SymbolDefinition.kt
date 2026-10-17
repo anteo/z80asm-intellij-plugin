@@ -1,0 +1,19 @@
+package com.z80asm.plugin.navigation
+
+import com.intellij.psi.PsiElement
+
+enum class Z80SymbolType {
+    LABEL,
+    MACRO,
+    EQUATE,
+    DATA,
+    FILE
+}
+
+data class Z80SymbolDefinition(
+    val name: String,
+    val type: Z80SymbolType,
+    val element: PsiElement,
+    val offset: Int,
+    val description: String? = null
+)
