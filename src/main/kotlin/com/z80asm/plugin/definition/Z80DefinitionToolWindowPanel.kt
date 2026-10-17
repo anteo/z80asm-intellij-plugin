@@ -35,11 +35,13 @@ import com.z80asm.plugin.navigation.Z80SymbolDefinition
 import com.z80asm.plugin.navigation.Z80SymbolResolver
 import com.z80asm.plugin.navigation.Z80SymbolType
 import com.z80asm.plugin.settings.Z80ProjectSettings
+import com.z80asm.plugin.ui.WrapLayout
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.FlowLayout
 import java.awt.Font
 import javax.swing.BorderFactory
+import javax.swing.BoxLayout
 import javax.swing.JButton
 import javax.swing.JEditorPane
 import javax.swing.JPanel
@@ -49,7 +51,7 @@ class Z80DefinitionToolWindowPanel(
     parentDisposable: Disposable? = null
 ) : JPanel(BorderLayout()), Disposable {
 
-    private val headerPanel = JPanel(BorderLayout())
+    private val headerPanel = JPanel()
     private val symbolInfoLabel = JBLabel("No definition selected")
     private val locationLabel = JBLabel("")
     private val topFileButton = JButton("Top: Auto")
@@ -80,39 +82,24 @@ class Z80DefinitionToolWindowPanel(
 
     private fun setupUI() {
         // --- Header Panel (Special Definition View Banner) ---
+        headerPanel.layout = BoxLayout(headerPanel, BoxLayout.Y_AXIS)
         headerPanel.border = BorderFactory.createCompoundBorder(
             BorderFactory.createMatteBorder(0, 0, 1, 0, JBColor.border()),
-            JBUI.Borders.empty(6, 10)
+            JBUI.Borders.empty(4, 6)
         )
         headerPanel.background = UIUtil.getPanelBackground()
 
-        val leftInfoPanel = JPanel(FlowLayout(FlowLayout.LEFT, 8, 2))
-        leftInfoPanel.isOpaque = false
-
-        val badgeLabel = JBLabel(" DEFINITION VIEW ")
-        badgeLabel.font = badgeLabel.font.deriveFont(Font.BOLD, 10.5f)
-        badgeLabel.foreground = JBColor(Color(0x1D, 0x4E, 0xD8), Color(0x93, 0xC5, 0xFD))
-        badgeLabel.background = JBColor(Color(0xDB, 0xEA, 0xFE), Color(0x1E, 0x29, 0x3B))
-        badgeLabel.isOpaque = true
-        badgeLabel.border = JBUI.Borders.empty(2, 4)
-
-        val liveBadge = JBLabel(" LIVE EDIT ")
-        liveBadge.font = liveBadge.font.deriveFont(Font.BOLD, 10.5f)
-        liveBadge.foreground = JBColor(Color(0x04, 0x78, 0x57), Color(0x6E, 0xEE, 0xBB))
-        liveBadge.background = JBColor(Color(0xD1, 0xFA, 0xE5), Color(0x06, 0x4E, 0x3B))
-        liveBadge.isOpaque = true
-        liveBadge.border = JBUI.Borders.empty(2, 4)
+        val infoRow = JPanel(WrapLayout(FlowLayout.LEFT, 6, 2))
+        infoRow.isOpaque = false
 
         symbolInfoLabel.font = symbolInfoLabel.font.deriveFont(Font.BOLD)
         locationLabel.foreground = JBColor.GRAY
 
-        leftInfoPanel.add(badgeLabel)
-        leftInfoPanel.add(liveBadge)
-        leftInfoPanel.add(symbolInfoLabel)
-        leftInfoPanel.add(locationLabel)
+        infoRow.add(symbolInfoLabel)
+        infoRow.add(locationLabel)
 
-        val rightControlsPanel = JPanel(FlowLayout(FlowLayout.RIGHT, 6, 2))
-        rightControlsPanel.isOpaque = false
+        val controlsRow = JPanel(WrapLayout(FlowLayout.LEFT, 6, 2))
+        controlsRow.isOpaque = false
 
         topFileButton.isFocusable = false
         topFileButton.toolTipText = "Click to select or change the Top / Main assembly file for project-wide include resolution."
@@ -126,12 +113,12 @@ class Z80DefinitionToolWindowPanel(
             navigateToCurrentDefinition()
         }
 
-        rightControlsPanel.add(topFileButton)
-        rightControlsPanel.add(autoSyncCheckBox)
-        rightControlsPanel.add(openInEditorButton)
+        controlsRow.add(topFileButton)
+        controlsRow.add(autoSyncCheckBox)
+        controlsRow.add(openInEditorButton)
 
-        headerPanel.add(leftInfoPanel, BorderLayout.WEST)
-        headerPanel.add(rightControlsPanel, BorderLayout.EAST)
+        headerPanel.add(infoRow)
+        headerPanel.add(controlsRow)
         add(headerPanel, BorderLayout.NORTH)
 
         // --- Center Container ---

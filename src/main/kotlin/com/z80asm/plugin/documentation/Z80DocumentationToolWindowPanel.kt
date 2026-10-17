@@ -23,6 +23,7 @@ import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.z80asm.plugin.Z80FileType
+import com.z80asm.plugin.ui.WrapLayout
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.event.ItemEvent
@@ -77,15 +78,15 @@ class Z80DocumentationToolWindowPanel(
             }
         }
 
-        // Top toolbar
-        val topPanel = JPanel(BorderLayout())
+        // Top toolbar with automatic line-wrapping and alignment
+        val topPanel = JPanel(WrapLayout(FlowLayout.LEFT, 6, 4))
         topPanel.border = BorderFactory.createCompoundBorder(
             BorderFactory.createMatteBorder(0, 0, 1, 0, JBColor.border()),
             JBUI.Borders.empty(4, 6)
         )
+        topPanel.background = UIUtil.getPanelBackground()
 
-        val controlsPanel = JPanel(FlowLayout(FlowLayout.LEFT, 6, 2))
-        controlsPanel.add(JBLabel("Symbol:"))
+        topPanel.add(JBLabel("Symbol:"))
 
         val allSymbols = listOf("-- Select Symbol --") + Z80DocumentationLookup.getAllSymbols()
         symbolComboBox = ComboBox(DefaultComboBoxModel(allSymbols.toTypedArray()))
@@ -101,10 +102,9 @@ class Z80DocumentationToolWindowPanel(
             }
         }
 
-        controlsPanel.add(symbolComboBox)
-        controlsPanel.add(autoSyncCheckBox)
+        topPanel.add(symbolComboBox)
+        topPanel.add(autoSyncCheckBox)
 
-        topPanel.add(controlsPanel, BorderLayout.WEST)
         add(topPanel, BorderLayout.NORTH)
 
         // Center scroll pane
