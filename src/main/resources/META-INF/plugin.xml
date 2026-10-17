@@ -48,6 +48,10 @@
 
     <!-- Color Settings -->
     <colorSettingsPage implementation="com.z80asm.plugin.Z80ColorSettingsPage"/>
+
+    <!-- Code Completion -->
+    <completion.contributor language="Z80"
+                            implementationClass="com.z80asm.plugin.completion.Z80CompletionContributor"/>
   </extensions>
 
 </idea-plugin>

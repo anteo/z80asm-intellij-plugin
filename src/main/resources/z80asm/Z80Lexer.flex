@@ -49,6 +49,7 @@ Z80Instruction = LD | ADD | ADC | SUB | SBC | AND | XOR | OR | CP |
                  LDI | LDIR | LDD | LDDR |
                  CPI | CPIR | CPD | CPDR |
                  DJNZ | NEG | RETI | RETN | RLD | RRD |
+                 BIT | SET | RES |
                  IN | OUT |
                  CB
 

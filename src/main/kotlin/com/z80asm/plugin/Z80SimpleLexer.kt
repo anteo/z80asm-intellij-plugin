@@ -275,7 +275,7 @@ class Z80SimpleLexer : Lexer() {
             "IN", "OUT", "CB", "DJNZ", "NEG", "RETI", "RETN", "RLD", "RRD",
             "LDI", "LDIR", "LDD", "LDDR", "CPI", "CPIR", "CPD", "CPDR",
             "INI", "INIR", "IND", "INDR", "OUTI", "OTIR", "OUTD", "OTDR",
-            "SLL", "SL1"
+            "SLL", "SL1", "BIT", "SET", "RES"
         )
 
         private val Z80_REGISTERS = setOf(
