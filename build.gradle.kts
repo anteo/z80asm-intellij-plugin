@@ -43,11 +43,16 @@ intellijPlatform {
         version.set("1.0.0")
         ideaVersion {
             sinceBuild.set("241.0")
+            untilBuild.set("262.*")
         }
     }
 }
 
 tasks {
+    buildSearchableOptions {
+        enabled = false
+    }
+
     withType<JavaCompile> {
         sourceCompatibility = "17"
         targetCompatibility = "17"
