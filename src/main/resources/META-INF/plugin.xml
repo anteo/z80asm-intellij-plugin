@@ -52,6 +52,10 @@
     <!-- Code Completion -->
     <completion.contributor language="Z80"
                             implementationClass="com.z80asm.plugin.completion.Z80CompletionContributor"/>
+
+    <!-- Documentation Provider -->
+    <lang.documentationProvider language="Z80"
+                                implementationClass="com.z80asm.plugin.documentation.Z80DocumentationProvider"/>
   </extensions>
 
 </idea-plugin>
