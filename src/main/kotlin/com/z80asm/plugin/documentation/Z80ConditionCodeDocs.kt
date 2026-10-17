@@ -39,6 +39,8 @@ object Z80ConditionCodeDocs {
 
     fun hasConditionCode(code: String): Boolean = CONDITION_CODES.containsKey(code.uppercase())
 
+    fun getAllConditionCodes(): List<String> = CONDITION_CODES.keys.sorted()
+
     private fun escapeHtml(text: String): String {
         return text.replace("&", "&amp;")
             .replace("<", "&lt;")

@@ -46,6 +46,8 @@ object Z80RegisterDocs {
 
     fun hasRegister(regName: String): Boolean = REGISTERS.containsKey(regName.uppercase())
 
+    fun getAllRegisters(): List<String> = REGISTERS.keys.sorted()
+
     private fun escapeHtml(text: String): String {
         return text.replace("&", "&amp;")
             .replace("<", "&lt;")

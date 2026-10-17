@@ -120,6 +120,8 @@ object Z80InstructionDocs {
 
     fun hasInstruction(mnemonic: String): Boolean = INSTRUCTIONS.containsKey(mnemonic.uppercase())
 
+    fun getAllMnemonics(): List<String> = INSTRUCTIONS.keys.sorted()
+
     private fun escapeHtml(text: String): String {
         return text.replace("&", "&amp;")
             .replace("<", "&lt;")

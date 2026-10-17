@@ -53,6 +53,8 @@ object Z80DirectiveDocs {
         return DIRECTIVES.containsKey(normalized)
     }
 
+    fun getAllDirectives(): List<String> = DIRECTIVES.keys.sorted()
+
     private fun escapeHtml(text: String): String {
         return text.replace("&", "&amp;")
             .replace("<", "&lt;")

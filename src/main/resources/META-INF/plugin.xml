@@ -56,6 +56,17 @@
     <!-- Documentation Provider -->
     <lang.documentationProvider language="Z80"
                                 implementationClass="com.z80asm.plugin.documentation.Z80DocumentationProvider"/>
+
+    <!-- Z80 Documentation Tool Window -->
+    <toolWindow id="Z80 Documentation"
+                anchor="right"
+                factoryClass="com.z80asm.plugin.documentation.Z80DocumentationToolWindowFactory"
+                canCloseContent="false"/>
   </extensions>
+
+  <projectListeners>
+    <listener class="com.z80asm.plugin.documentation.Z80DocumentationAutoOpener"
+              topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"/>
+  </projectListeners>
 
 </idea-plugin>
