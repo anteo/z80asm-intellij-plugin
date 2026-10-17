@@ -1,0 +1,46 @@
+<!-- Plugin Configuration File. Read more: https://plugins.jetbrains.com/docs/intellij/plugin-configuration-file.html -->
+
+<idea-plugin>
+
+  <id>com.z80asm.plugin</id>
+
+  <name>Z80 Assembler</name>
+
+  <depends>com.intellij.modules.platform</depends>
+
+  <description>
+    <![CDATA[
+      Z80 assembly language support for JetBrains IDEs.<br>
+      Provides syntax highlighting, code completion, and integration with the z80asm assembler.<br>
+      Supports file extensions: .z80, .asm, .asm80
+    ]]>
+  </description>
+
+  <change-notes>
+    <![CDATA[
+      <ul>
+        <li><b>1.0.0</b> Initial release with syntax highlighting, code completion, and z80asm integration.</li>
+      </ul>
+    ]]>
+  </change-notes>
+
+  <vendor url="https://github.com/rnentjes/z80asm-plugin">Z80 Assembler Plugin</vendor>
+
+  <extensions defaultExtensionNs="com.intellij">
+    <!-- File type -->
+    <fileType name="Z80 Assembly File"
+              implementationClass="com.z80asm.plugin.Z80FileType"
+              fieldName="INSTANCE"
+              language="Z80"
+              extensions="z80;asm;asm80"/>
+
+    <!-- Language -->
+    <lang.parserDefinition language="Z80"
+                           implementationClass="com.z80asm.plugin.Z80ParserDefinition"/>
+
+    <!-- Comments -->
+    <lang.commenter language="Z80"
+                    implementationClass="com.z80asm.plugin.Z80Commenter"/>
+  </extensions>
+
+</idea-plugin>
