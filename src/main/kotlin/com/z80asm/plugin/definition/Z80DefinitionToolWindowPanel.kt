@@ -182,7 +182,7 @@ class Z80DefinitionToolWindowPanel(
                     <h3 style='margin: 0 0 6px 0; color: $linkHex;'>Z80 Definition View</h3>
                     <p style='color: $commentHex; margin: 0 0 10px 0;'>Interactive, live-synchronized definition viewer and editor.</p>
                 </div>
-                <div style='background-color: ${colorToHex(JBColor(0xF1F5F9, 0x1E293B))}; padding: 10px; border-radius: 4px; border-left: 3px solid $linkHex;'>
+                <div style='background-color: ${colorToHex(JBColor(0xF1F5F9, 0x1E293B))}; padding: 10px; border: 1px solid $linkHex;'>
                     <p style='margin: 0;'>$infoText</p>
                 </div>
                 <ul style='color: $commentHex; margin-top: 14px; padding-left: 18px;'>

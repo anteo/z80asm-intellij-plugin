@@ -50,8 +50,8 @@ object Z80InstructionDocs {
 
         // Flag table
         sb.append("<p><b>Flags Affected:</b></p>")
-        sb.append("<table style='margin-top: 4px; border-collapse: collapse; width: 100%; border: 1px solid #808080;'>")
-        sb.append("<tr style='background-color: rgba(128,128,128,0.15);'>")
+        sb.append("<table style='margin-top: 4px; width: 100%; border: 1px solid #808080;'>")
+        sb.append("<tr style='background-color: #EAECEF;'>")
         sb.append("<th style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'>S (Sign)</th>")
         sb.append("<th style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'>Z (Zero)</th>")
         sb.append("<th style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'>H (Half-Carry)</th>")
@@ -73,11 +73,11 @@ object Z80InstructionDocs {
         // Variants and timing
         if (info.variants.isNotEmpty()) {
             sb.append("<p><b>Variants &amp; Clock Cycles:</b></p>")
-            sb.append("<table style='margin-top: 4px; border-collapse: collapse; width: 100%;'>")
-            sb.append("<tr style='border-bottom: 1px solid #808080;'>")
-            sb.append("<th style='text-align: left; padding: 2px 4px;'>Operand Syntax</th>")
-            sb.append("<th style='text-align: left; padding: 2px 4px;'>T-States (Cycles)</th>")
-            sb.append("<th style='text-align: right; padding: 2px 4px;'>Bytes</th>")
+            sb.append("<table style='margin-top: 4px; width: 100%; border: 1px solid #808080;'>")
+            sb.append("<tr>")
+            sb.append("<th style='text-align: left; padding: 2px 4px; border: 1px solid #808080;'>Operand Syntax</th>")
+            sb.append("<th style='text-align: left; padding: 2px 4px; border: 1px solid #808080;'>T-States (Cycles)</th>")
+            sb.append("<th style='text-align: right; padding: 2px 4px; border: 1px solid #808080;'>Bytes</th>")
             sb.append("</tr>")
             for (v in info.variants) {
                 sb.append("<tr>")

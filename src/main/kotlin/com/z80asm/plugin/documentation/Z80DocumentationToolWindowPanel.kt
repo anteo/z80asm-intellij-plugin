@@ -509,7 +509,6 @@ class Z80DocumentationToolWindowPanel(
                     font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
                     color: $textColor;
                     font-size: 12px;
-                    line-height: 1.5;
                     margin: 8px;
                 }
                 h2, h3, h4 {
@@ -521,25 +520,19 @@ class Z80DocumentationToolWindowPanel(
                     color: $linkColor;
                     text-decoration: none;
                 }
-                a:hover {
-                    text-decoration: underline;
-                }
                 pre, code {
                     font-family: "JetBrains Mono", Menlo, Monaco, Consolas, "Courier New", monospace;
                     background-color: $codeBg;
-                    border-radius: 4px;
                     font-size: 11px;
                 }
                 pre {
                     padding: 8px;
                     border: 1px solid $borderColor;
-                    overflow-x: auto;
                 }
                 code {
                     padding: 2px 4px;
                 }
                 table {
-                    border-collapse: collapse;
                     width: 100%;
                     margin-top: 6px;
                     margin-bottom: 8px;
