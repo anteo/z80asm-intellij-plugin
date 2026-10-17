@@ -48,6 +48,27 @@ class Z80CompletionContributor : CompletionContributor() {
                                 }
                             }
                         }
+
+                        // Add platform-specific symbols (e.g. BIOS calls, VDP registers)
+                        val targetPlat = com.z80asm.plugin.settings.Z80ProjectSettings.getInstance(file.project).targetPlatform
+                        val platformsToInclude = if (targetPlat.isNotEmpty() && !targetPlat.equals("core", ignoreCase = true) && !targetPlat.equals("all", ignoreCase = true)) {
+                            listOfNotNull(com.z80asm.plugin.documentation.Z80PlatformDocsRegistry.getPlatform(targetPlat))
+                        } else {
+                            com.z80asm.plugin.documentation.Z80PlatformDocsRegistry.getAllPlatforms()
+                        }
+
+                        for (platform in platformsToInclude) {
+                            for (topic in platform.getAllTopics()) {
+                                for (alias in topic.aliases) {
+                                    if (alias.startsWith("$") || alias.startsWith("0")) continue
+                                    if (addedNames.add(alias)) {
+                                        val builder = LookupElementBuilder.create(alias)
+                                            .withTypeText("[${platform.name}] ${topic.title}", true)
+                                        result.addElement(builder)
+                                    }
+                                }
+                            }
+                        }
                     }
 
                     result.addAllElements(ALL_LOOKUP_ELEMENTS)

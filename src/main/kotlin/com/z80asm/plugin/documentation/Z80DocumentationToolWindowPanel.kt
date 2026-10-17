@@ -23,12 +23,14 @@ import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.z80asm.plugin.Z80FileType
+import com.z80asm.plugin.settings.Z80ProjectSettings
 import com.z80asm.plugin.ui.WrapLayout
 import java.awt.BorderLayout
 import java.awt.FlowLayout
 import java.awt.event.ItemEvent
 import javax.swing.BorderFactory
 import javax.swing.DefaultComboBoxModel
+import javax.swing.JButton
 import javax.swing.JEditorPane
 import javax.swing.JPanel
 import javax.swing.event.HyperlinkEvent
@@ -38,11 +40,18 @@ class Z80DocumentationToolWindowPanel(
     parentDisposable: Disposable? = null
 ) : JPanel(BorderLayout()), Disposable {
 
+    data class PlatformOption(val id: String, val displayName: String) {
+        override fun toString(): String = displayName
+    }
+
     private val editorPane: JEditorPane = JEditorPane()
+    private val platformComboBox: ComboBox<PlatformOption>
+    private val categoryComboBox: ComboBox<String>
     private val symbolComboBox: ComboBox<String>
     private val autoSyncCheckBox: JBCheckBox = JBCheckBox("Auto-sync with Caret", true)
+    private val homeButton: JButton = JButton("Overview")
     private var currentSymbol: String? = null
-    private var isUpdatingCombo = false
+    private var isUpdatingCombos = false
 
     init {
         if (parentDisposable != null) {
@@ -59,22 +68,7 @@ class Z80DocumentationToolWindowPanel(
         editorPane.addHyperlinkListener { e ->
             if (e.eventType == HyperlinkEvent.EventType.ACTIVATED) {
                 val desc = e.description ?: return@addHyperlinkListener
-                when {
-                    desc.startsWith("http://") || desc.startsWith("https://") -> {
-                        BrowserUtil.browse(desc)
-                    }
-                    desc.startsWith("sym:") -> {
-                        val sym = desc.substring(4)
-                        showDocumentation(sym, fromUserAction = true)
-                    }
-                    desc.startsWith("#") -> {
-                        val sym = desc.substring(1)
-                        showDocumentation(sym, fromUserAction = true)
-                    }
-                    Z80DocumentationLookup.isRecognizedSymbol(desc) -> {
-                        showDocumentation(desc, fromUserAction = true)
-                    }
-                }
+                handleHyperlink(desc)
             }
         }
 
@@ -86,23 +80,86 @@ class Z80DocumentationToolWindowPanel(
         )
         topPanel.background = UIUtil.getPanelBackground()
 
-        topPanel.add(JBLabel("Symbol:"))
+        // 1. Platform selector
+        val platformOptions = mutableListOf(
+            PlatformOption("core", "Core Z80"),
+            PlatformOption("msx1", "MSX 1"),
+            PlatformOption("msx2", "MSX 2"),
+            PlatformOption("zx-spectrum", "ZX Spectrum"),
+            PlatformOption("amstrad-cpc", "Amstrad CPC"),
+            PlatformOption("colecovision", "ColecoVision"),
+            PlatformOption("all", "All Platforms")
+        )
+        platformComboBox = ComboBox(DefaultComboBoxModel(platformOptions.toTypedArray()))
+        platformComboBox.isFocusable = false
 
-        val allSymbols = listOf("-- Select Symbol --") + Z80DocumentationLookup.getAllSymbols()
-        symbolComboBox = ComboBox(DefaultComboBoxModel(allSymbols.toTypedArray()))
+        // 2. Category selector
+        categoryComboBox = ComboBox(DefaultComboBoxModel(arrayOf("All Categories")))
+        categoryComboBox.isFocusable = false
+
+        // 3. Topic / Symbol search combo
+        symbolComboBox = ComboBox(DefaultComboBoxModel(arrayOf("-- Select Topic --")))
         symbolComboBox.isEditable = true
-        symbolComboBox.prototypeDisplayValue = "XXXXXXXXXX"
+        symbolComboBox.prototypeDisplayValue = "XXXXXXXXXXXXXXXXXXXX"
+
+        // Initialize platform from project settings if set
+        val targetPlat = Z80ProjectSettings.getInstance(project).targetPlatform
+        for (i in 0 until platformComboBox.itemCount) {
+            if (platformComboBox.getItemAt(i).id.equals(targetPlat, ignoreCase = true)) {
+                platformComboBox.selectedIndex = i
+                break
+            }
+        }
+
+        updateCategoryModel()
+        updateSymbolModel()
+
+        // Listeners
+        platformComboBox.addItemListener { e ->
+            if (e.stateChange == ItemEvent.SELECTED && !isUpdatingCombos) {
+                isUpdatingCombos = true
+                try {
+                    updateCategoryModel()
+                    updateSymbolModel()
+                } finally {
+                    isUpdatingCombos = false
+                }
+                showWelcome(getSelectedPlatformId())
+            }
+        }
+
+        categoryComboBox.addItemListener { e ->
+            if (e.stateChange == ItemEvent.SELECTED && !isUpdatingCombos) {
+                isUpdatingCombos = true
+                try {
+                    updateSymbolModel()
+                } finally {
+                    isUpdatingCombos = false
+                }
+            }
+        }
 
         symbolComboBox.addItemListener { e ->
-            if (e.stateChange == ItemEvent.SELECTED && !isUpdatingCombo) {
+            if (e.stateChange == ItemEvent.SELECTED && !isUpdatingCombos) {
                 val selected = symbolComboBox.selectedItem?.toString()?.trim()
-                if (!selected.isNullOrEmpty() && selected != "-- Select Symbol --") {
+                if (!selected.isNullOrEmpty() && selected != "-- Select Topic --" && selected != "-- Select Symbol --") {
                     showDocumentation(selected, fromUserAction = true)
                 }
             }
         }
 
+        homeButton.isFocusable = false
+        homeButton.addActionListener {
+            showWelcome(getSelectedPlatformId())
+        }
+
+        topPanel.add(JBLabel("Platform:"))
+        topPanel.add(platformComboBox)
+        topPanel.add(JBLabel("Category:"))
+        topPanel.add(categoryComboBox)
+        topPanel.add(JBLabel("Topic / Symbol:"))
         topPanel.add(symbolComboBox)
+        topPanel.add(homeButton)
         topPanel.add(autoSyncCheckBox)
 
         add(topPanel, BorderLayout.NORTH)
@@ -113,46 +170,228 @@ class Z80DocumentationToolWindowPanel(
         add(scrollPane, BorderLayout.CENTER)
 
         // Set initial content
-        showWelcome()
+        showWelcome(getSelectedPlatformId())
 
         // Register listeners for real-time editor tracking
         setupEditorListeners()
     }
 
-    fun showWelcome() {
+    fun getSelectedPlatformId(): String {
+        return (platformComboBox.selectedItem as? PlatformOption)?.id ?: "core"
+    }
+
+    fun setSelectedPlatformId(platformId: String) {
+        for (i in 0 until platformComboBox.itemCount) {
+            val item = platformComboBox.getItemAt(i)
+            if (item.id.equals(platformId, ignoreCase = true)) {
+                if (platformComboBox.selectedIndex != i) {
+                    platformComboBox.selectedIndex = i
+                }
+                break
+            }
+        }
+    }
+
+    private fun updateCategoryModel() {
+        val platformId = getSelectedPlatformId()
+        val categories = mutableListOf("All Categories")
+
+        if (platformId == "core") {
+            categories.addAll(listOf("Instructions", "Registers", "Directives", "Condition Codes"))
+        } else if (platformId == "all") {
+            categories.addAll(listOf("Core Z80") + Z80PlatformDocsRegistry.getAllPlatforms().map { it.name })
+        } else {
+            val platform = Z80PlatformDocsRegistry.getPlatform(platformId)
+            if (platform != null) {
+                categories.addAll(platform.categories.map { it.name })
+            }
+        }
+
+        categoryComboBox.model = DefaultComboBoxModel(categories.toTypedArray())
+    }
+
+    private fun updateSymbolModel() {
+        val platformId = getSelectedPlatformId()
+        val selectedCategory = categoryComboBox.selectedItem?.toString() ?: "All Categories"
+        val symbols = mutableListOf("-- Select Topic --")
+
+        if (platformId == "core") {
+            when (selectedCategory) {
+                "Instructions" -> symbols.addAll(Z80InstructionDocs.getAllMnemonics())
+                "Registers" -> symbols.addAll(Z80RegisterDocs.getAllRegisters())
+                "Directives" -> symbols.addAll(Z80DirectiveDocs.getAllDirectives().map { if (it.startsWith(".")) it else ".$it" })
+                "Condition Codes" -> symbols.addAll(Z80ConditionCodeDocs.getAllConditionCodes())
+                else -> symbols.addAll(Z80DocumentationLookup.getAllSymbols("core"))
+            }
+        } else if (platformId == "all") {
+            if (selectedCategory == "Core Z80") {
+                symbols.addAll(Z80DocumentationLookup.getAllSymbols("core"))
+            } else if (selectedCategory != "All Categories") {
+                val plat = Z80PlatformDocsRegistry.getAllPlatforms().firstOrNull { it.name.equals(selectedCategory, ignoreCase = true) }
+                if (plat != null) {
+                    symbols.addAll(plat.getAllTopics().map { it.title })
+                }
+            } else {
+                symbols.addAll(Z80DocumentationLookup.getAllSymbols("all"))
+            }
+        } else {
+            val platform = Z80PlatformDocsRegistry.getPlatform(platformId)
+            if (platform != null) {
+                if (selectedCategory != "All Categories") {
+                    val cat = platform.categories.firstOrNull { it.name.equals(selectedCategory, ignoreCase = true) }
+                    if (cat != null) {
+                        symbols.addAll(cat.topics.map { it.title })
+                    }
+                } else {
+                    symbols.addAll(platform.getAllTopics().map { it.title })
+                }
+            }
+        }
+
+        symbolComboBox.model = DefaultComboBoxModel(symbols.toTypedArray())
+    }
+
+    fun showWelcome(platformId: String? = null) {
         currentSymbol = null
-        val styledHtml = wrapWithThemeStyling(Z80DocumentationLookup.getWelcomeHtml())
+        val targetPlat = platformId ?: getSelectedPlatformId()
+        val styledHtml = wrapWithThemeStyling(Z80DocumentationLookup.getWelcomeHtml(targetPlat))
         editorPane.text = styledHtml
         editorPane.caretPosition = 0
     }
 
     fun showDocumentation(symbolName: String, fromUserAction: Boolean = false) {
         val trimmed = symbolName.trim()
-        val docHtml = Z80DocumentationLookup.getHtmlDocumentation(trimmed)
+        if (trimmed.isEmpty()) return
 
-        if (docHtml != null) {
-            currentSymbol = trimmed
-            val styledHtml = wrapWithThemeStyling(docHtml)
-            editorPane.text = styledHtml
+        val preferredPlat = getSelectedPlatformId()
+
+        // 1. Check Platform Topic
+        val platformMatch = Z80PlatformDocsRegistry.findTopic(trimmed, preferredPlat)
+        if (platformMatch != null) {
+            val (platform, topic) = platformMatch
+            currentSymbol = topic.title
+            editorPane.text = wrapWithThemeStyling(topic.htmlContent)
             editorPane.caretPosition = 0
 
-            if (fromUserAction || symbolComboBox.selectedItem?.toString() != trimmed) {
-                isUpdatingCombo = true
-                try {
-                    symbolComboBox.selectedItem = trimmed
-                } finally {
-                    isUpdatingCombo = false
-                }
-            }
-        } else if (fromUserAction) {
+            syncCombosForTopic(platform.id, topic.title)
+            return
+        }
+
+        // 2. Check Core Z80 Documentation
+        val docHtml = Z80DocumentationLookup.getHtmlDocumentation(trimmed, preferredPlat)
+        if (docHtml != null) {
+            currentSymbol = trimmed
+            editorPane.text = wrapWithThemeStyling(docHtml)
+            editorPane.caretPosition = 0
+
+            syncCombosForSymbol(trimmed)
+            return
+        }
+
+        // 3. Fallback when user triggered explicit search
+        if (fromUserAction) {
             currentSymbol = null
             editorPane.text = wrapWithThemeStyling(
                 "<html><body style='padding: 10px; font-family: sans-serif;'>" +
-                "<h3>Symbol Not Found</h3>" +
+                "<h3>Topic / Symbol Not Found</h3>" +
                 "<p>No documentation found for <code>${escapeHtml(trimmed)}</code>.</p>" +
+                "<p>You can browse topics using the Platform and Category dropdowns above, or return to <a href='plat:welcome'><b>Documentation Overview</b></a>.</p>" +
                 "</body></html>"
             )
             editorPane.caretPosition = 0
+        }
+    }
+
+    private fun syncCombosForTopic(platformId: String, topicTitle: String) {
+        isUpdatingCombos = true
+        try {
+            setSelectedPlatformId(platformId)
+            updateCategoryModel()
+            updateSymbolModel()
+
+            for (i in 0 until symbolComboBox.itemCount) {
+                val item = symbolComboBox.getItemAt(i)
+                if (item.equals(topicTitle, ignoreCase = true)) {
+                    symbolComboBox.selectedIndex = i
+                    break
+                }
+            }
+        } finally {
+            isUpdatingCombos = false
+        }
+    }
+
+    private fun syncCombosForSymbol(symbol: String) {
+        val platId = getSelectedPlatformId()
+        if (platId != "core" && platId != "all") {
+            isUpdatingCombos = true
+            try {
+                setSelectedPlatformId("core")
+                updateCategoryModel()
+                updateSymbolModel()
+            } finally {
+                isUpdatingCombos = false
+            }
+        }
+
+        isUpdatingCombos = true
+        try {
+            for (i in 0 until symbolComboBox.itemCount) {
+                val item = symbolComboBox.getItemAt(i)
+                if (item.equals(symbol, ignoreCase = true)) {
+                    symbolComboBox.selectedIndex = i
+                    break
+                }
+            }
+        } finally {
+            isUpdatingCombos = false
+        }
+    }
+
+    private fun handleHyperlink(desc: String) {
+        when {
+            desc.startsWith("http://") || desc.startsWith("https://") -> {
+                BrowserUtil.browse(desc)
+            }
+            desc.startsWith("plat:") -> {
+                val parts = desc.substring(5).split(":")
+                if (parts.size >= 2) {
+                    val platformId = parts[0]
+                    val topicId = parts[1]
+                    val topic = Z80PlatformDocsRegistry.getTopic(platformId, topicId)
+                    if (topic != null) {
+                        currentSymbol = topic.title
+                        editorPane.text = wrapWithThemeStyling(topic.htmlContent)
+                        editorPane.caretPosition = 0
+                        syncCombosForTopic(platformId, topic.title)
+                    } else {
+                        showDocumentation(topicId, fromUserAction = true)
+                    }
+                } else if (parts.size == 1) {
+                    val platformId = parts[0]
+                    if (platformId == "welcome") {
+                        showWelcome("core")
+                    } else {
+                        setSelectedPlatformId(platformId)
+                        showWelcome(platformId)
+                    }
+                }
+            }
+            desc.startsWith("topic:") -> {
+                val topicId = desc.substring(6)
+                showDocumentation(topicId, fromUserAction = true)
+            }
+            desc.startsWith("sym:") -> {
+                val sym = desc.substring(4)
+                showDocumentation(sym, fromUserAction = true)
+            }
+            desc.startsWith("#") -> {
+                val sym = desc.substring(1)
+                showDocumentation(sym, fromUserAction = true)
+            }
+            Z80DocumentationLookup.isRecognizedSymbol(desc, getSelectedPlatformId()) -> {
+                showDocumentation(desc, fromUserAction = true)
+            }
         }
     }
 
@@ -205,7 +444,7 @@ class Z80DocumentationToolWindowPanel(
         val symbol = extractSymbolAtOffset(text, offset) ?: return
         if (symbol == currentSymbol) return
 
-        if (Z80DocumentationLookup.isRecognizedSymbol(symbol)) {
+        if (Z80DocumentationLookup.isRecognizedSymbol(symbol, getSelectedPlatformId())) {
             showDocumentation(symbol, fromUserAction = false)
         }
     }
@@ -242,13 +481,17 @@ class Z80DocumentationToolWindowPanel(
     }
 
     private fun isSymbolChar(c: Char): Boolean {
-        return c.isLetterOrDigit() || c == '_' || c == '.' || c == '\''
+        return c.isLetterOrDigit() || c == '_' || c == '.' || c == '\'' || c == '-' || c == '$'
     }
 
     private fun isZ80File(file: VirtualFile): Boolean {
         if (file.fileType == Z80FileType) return true
         val ext = file.extension?.lowercase()
-        return ext == "z80" || ext == "asm" || ext == "asm80"
+        return ext == "z80" || ext == "asm" || ext == "asm80" || ext == "inc" || ext == "mac" || ext == "s"
+    }
+
+    override fun dispose() {
+        // Disposed through Disposer registration
     }
 
     private fun wrapWithThemeStyling(htmlContent: String): String {
@@ -328,16 +571,5 @@ class Z80DocumentationToolWindowPanel(
         } else {
             "<html><head>$css</head><body>$htmlContent</body></html>"
         }
-    }
-
-    private fun escapeHtml(text: String): String {
-        return text.replace("&", "&amp;")
-            .replace("<", "&lt;")
-            .replace(">", "&gt;")
-            .replace("\"", "&quot;")
-    }
-
-    override fun dispose() {
-        // Cleaned up via Disposer
     }
 }

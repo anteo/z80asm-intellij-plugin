@@ -19,6 +19,7 @@ class Z80ProjectSettings(private val project: Project) : PersistentStateComponen
 
     class State {
         var mainFilePath: String = ""
+        var targetPlatform: String = "core"
     }
 
     private var myState = State()
@@ -33,6 +34,12 @@ class Z80ProjectSettings(private val project: Project) : PersistentStateComponen
         get() = myState.mainFilePath
         set(value) {
             myState.mainFilePath = value
+        }
+
+    var targetPlatform: String
+        get() = myState.targetPlatform
+        set(value) {
+            myState.targetPlatform = value
         }
 
     fun getMainVirtualFile(): VirtualFile? {

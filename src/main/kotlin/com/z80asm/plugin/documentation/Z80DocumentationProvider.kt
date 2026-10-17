@@ -7,6 +7,7 @@ import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
 import com.intellij.psi.impl.light.LightElement
 import com.z80asm.plugin.Z80Language
+import com.z80asm.plugin.settings.Z80ProjectSettings
 
 class Z80DocumentationElement(
     manager: PsiManager,
@@ -23,39 +24,25 @@ class Z80DocumentationProvider : AbstractDocumentationProvider() {
     override fun generateDoc(element: PsiElement?, originalElement: PsiElement?): String? {
         val target = originalElement ?: element ?: return null
         val text = extractSymbolName(target) ?: return null
+        val preferredPlat = try {
+            Z80ProjectSettings.getInstance(target.project).targetPlatform
+        } catch (_: Exception) {
+            null
+        }
 
-        // 1. Check Instructions
-        Z80InstructionDocs.getHtmlDocumentation(text)?.let { return it }
-
-        // 2. Check Directives
-        Z80DirectiveDocs.getHtmlDocumentation(text)?.let { return it }
-
-        // 3. Check Registers
-        Z80RegisterDocs.getHtmlDocumentation(text)?.let { return it }
-
-        // 4. Check Condition Codes
-        Z80ConditionCodeDocs.getHtmlDocumentation(text)?.let { return it }
-
-        return null
+        return Z80DocumentationLookup.getHtmlDocumentation(text, preferredPlat)
     }
 
     override fun getQuickNavigateInfo(element: PsiElement?, originalElement: PsiElement?): String? {
         val target = originalElement ?: element ?: return null
         val text = extractSymbolName(target) ?: return null
+        val preferredPlat = try {
+            Z80ProjectSettings.getInstance(target.project).targetPlatform
+        } catch (_: Exception) {
+            null
+        }
 
-        // 1. Check Instructions
-        Z80InstructionDocs.getOneLineSummary(text)?.let { return it }
-
-        // 2. Check Directives
-        Z80DirectiveDocs.getOneLineSummary(text)?.let { return it }
-
-        // 3. Check Registers
-        Z80RegisterDocs.getOneLineSummary(text)?.let { return it }
-
-        // 4. Check Condition Codes
-        Z80ConditionCodeDocs.getOneLineSummary(text)?.let { return it }
-
-        return null
+        return Z80DocumentationLookup.getOneLineSummary(text, preferredPlat)
     }
 
     override fun getUrlFor(element: PsiElement?, originalElement: PsiElement?): List<String>? {
@@ -89,7 +76,13 @@ class Z80DocumentationProvider : AbstractDocumentationProvider() {
         if (file.language != Z80Language) return null
         if (contextElement == null) return null
         val text = extractSymbolName(contextElement) ?: return null
-        if (isRecognizedSymbol(text)) {
+        val preferredPlat = try {
+            Z80ProjectSettings.getInstance(file.project).targetPlatform
+        } catch (_: Exception) {
+            null
+        }
+
+        if (Z80DocumentationLookup.isRecognizedSymbol(text, preferredPlat)) {
             return contextElement
         }
         return null
@@ -104,12 +97,5 @@ class Z80DocumentationProvider : AbstractDocumentationProvider() {
         }
 
         return text
-    }
-
-    private fun isRecognizedSymbol(text: String): Boolean {
-        return Z80InstructionDocs.hasInstruction(text) ||
-               Z80DirectiveDocs.hasDirective(text) ||
-               Z80RegisterDocs.hasRegister(text) ||
-               Z80ConditionCodeDocs.hasConditionCode(text)
     }
 }
