@@ -33,6 +33,8 @@ sourceSets {
 }
 
 intellijPlatform {
+    instrumentCode.set(false)
+
     pluginConfiguration {
         name.set("Z80 Assembler")
         version.set("1.0.0")
