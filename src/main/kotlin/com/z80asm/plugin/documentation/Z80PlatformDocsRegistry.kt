@@ -2,15 +2,11 @@ package com.z80asm.plugin.documentation
 
 object Z80PlatformDocsRegistry {
 
-    private val platforms: List<PlatformDefinition> by lazy {
-        listOf(
-            MSX1PlatformDocs.PLATFORM,
-            MSX2PlatformDocs.PLATFORM,
-            ZXSpectrumPlatformDocs.PLATFORM,
-            AmstradCPCPlatformDocs.PLATFORM,
-            ColecoVisionPlatformDocs.PLATFORM
-        )
-    }
+    /**
+     * Platform manuals, loaded once from the markdown resources under
+     * `documentation/platforms`. The order follows `index.md`.
+     */
+    private val platforms: List<PlatformDefinition> by lazy { PlatformDocsLoader.loadAll() }
 
     fun getAllPlatforms(): List<PlatformDefinition> = platforms
 

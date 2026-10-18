@@ -25,7 +25,9 @@ data class PlatformDefinition(
     val id: String,
     val name: String,
     val description: String,
-    val categories: List<PlatformDocCategory>
+    val categories: List<PlatformDocCategory>,
+    /** Short marketing summary shown on the documentation overview page. */
+    val blurb: String = description
 ) {
     fun getAllTopics(): List<PlatformDocTopic> = categories.flatMap { it.topics }
 

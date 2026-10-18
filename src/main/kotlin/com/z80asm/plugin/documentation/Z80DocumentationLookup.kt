@@ -79,6 +79,10 @@ object Z80DocumentationLookup {
             return Z80PlatformDocsRegistry.getPlatformLandingHtml(platform)
         }
 
+        val platformList = Z80PlatformDocsRegistry.getAllPlatforms().joinToString("\n") { plat ->
+            "<li><a href='plat:${plat.id}'><b>${escapeHtml(plat.name)}</b></a> &mdash; ${escapeHtml(plat.blurb)}</li>"
+        }
+
         return """
             <html>
             <body style='font-family: sans-serif; padding: 10px;'>
@@ -129,11 +133,7 @@ object Z80DocumentationLookup {
 
                 <h3>Platform Reference Manuals:</h3>
                 <ul>
-                    <li><a href='plat:msx1'><b>MSX 1</b></a> &mdash; TMS9918A VDP (Registers, Modes), AY-3-8910 PSG, Main ROM BIOS calls (CHPUT, CHGET, LDIRVM), Slot &amp; Memory Maps</li>
-                    <li><a href='plat:msx2'><b>MSX 2</b></a> &mdash; Yamaha V9938 VDP (Screen 5-8, Palettes), Hardware Commands (HMMM, LMMM, LINE, PSET), Sub-ROM BIOS</li>
-                    <li><a href='plat:zx-spectrum'><b>ZX Spectrum</b></a> &mdash; ULA Screen Memory &amp; Attributes, Port ${'$'}FE, ROM BIOS (PRINT-A, BEEP), System Variables, 128K Paging (${'$'}7FFD)</li>
-                    <li><a href='plat:amstrad-cpc'><b>Amstrad CPC</b></a> &mdash; CRTC HD6845 Registers, Gate Array (${'$'}7Fxx, Modes &amp; Inks), Firmware Jump Vectors</li>
-                    <li><a href='plat:colecovision'><b>ColecoVision</b></a> &mdash; TMS9918A VDP, SN76489 Sound, Memory &amp; Controller Ports</li>
+${platformList}
                 </ul>
             </body>
             </html>

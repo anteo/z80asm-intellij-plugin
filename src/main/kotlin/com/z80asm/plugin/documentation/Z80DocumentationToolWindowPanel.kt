@@ -80,16 +80,12 @@ class Z80DocumentationToolWindowPanel(
         )
         topPanel.background = UIUtil.getPanelBackground()
 
-        // 1. Platform selector
-        val platformOptions = mutableListOf(
-            PlatformOption("core", "Core Z80"),
-            PlatformOption("msx1", "MSX 1"),
-            PlatformOption("msx2", "MSX 2"),
-            PlatformOption("zx-spectrum", "ZX Spectrum"),
-            PlatformOption("amstrad-cpc", "Amstrad CPC"),
-            PlatformOption("colecovision", "ColecoVision"),
-            PlatformOption("all", "All Platforms")
-        )
+        // 1. Platform selector - core Z80, every bundled platform manual, then "all"
+        val platformOptions = mutableListOf(PlatformOption("core", "Core Z80"))
+        Z80PlatformDocsRegistry.getAllPlatforms().forEach { platform ->
+            platformOptions.add(PlatformOption(platform.id, platform.name))
+        }
+        platformOptions.add(PlatformOption("all", "All Platforms"))
         platformComboBox = ComboBox(DefaultComboBoxModel(platformOptions.toTypedArray()))
         platformComboBox.isFocusable = false
 
