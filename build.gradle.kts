@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "com.z80asm.plugin"
-version = "1.1.0"
+version = "1.2.1"
 
 repositories {
     mavenCentral()
@@ -44,7 +44,7 @@ intellijPlatform {
 
     pluginConfiguration {
         name.set("Z80 Assembler")
-        version.set("1.0.0")
+        version.set(project.version as? String)
         ideaVersion {
             sinceBuild.set("241.0")
             untilBuild.set("262.*")

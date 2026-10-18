@@ -193,18 +193,12 @@ class Z80SimpleLexer : Lexer() {
             return
         }
 
-        // Directive starting with dot: .org
-        if (bufferSequence[pos] == '.' && pos + 1 < bufferEnd && (bufferSequence[pos + 1].isLetter() || bufferSequence[pos + 1] == '_')) {
-            buffer.append(bufferSequence[pos++])
-            while (pos < bufferEnd && (bufferSequence[pos].isLetterOrDigit() || bufferSequence[pos] == '_')) {
+        // Identifier/keyword/label/directive (starting with letter, underscore, or dot followed by alphanumeric/underscore)
+        val isDotIdent = bufferSequence[pos] == '.' && pos + 1 < bufferEnd && (bufferSequence[pos + 1].isLetterOrDigit() || bufferSequence[pos + 1] == '_')
+        if (bufferSequence[pos].isLetter() || bufferSequence[pos] == '_' || isDotIdent) {
+            if (bufferSequence[pos] == '.') {
                 buffer.append(bufferSequence[pos++])
             }
-            tokenType = Z80Tokens.DIRECTIVE
-            return
-        }
-
-        // Identifier/keyword
-        if (bufferSequence[pos].isLetter() || bufferSequence[pos] == '_') {
             while (pos < bufferEnd && (bufferSequence[pos].isLetterOrDigit() || bufferSequence[pos] == '_')) {
                 buffer.append(bufferSequence[pos++])
             }
@@ -215,44 +209,52 @@ class Z80SimpleLexer : Lexer() {
                 }
             }
             val word = buffer.toString()
-            // Check for label (followed by colon)
+            // Check for label (followed by colon, e.g. `start:`, `.local:`, `_loop:`)
             if (pos < bufferEnd && bufferSequence[pos] == ':') {
                 buffer.append(bufferSequence[pos++])
                 tokenType = Z80Tokens.LABEL
                 return
             }
-            // Check for directive (starts with .)
-            if (word.startsWith(".")) {
+
+            val withoutDot = word.removePrefix(".")
+            val lowerWithoutDot = withoutDot.lowercase()
+
+            // Check for Z80 directive (with or without leading dot, e.g. `org`, `.org`, `db`, `.db`)
+            if (Z80_DIRECTIVES.contains(lowerWithoutDot)) {
                 tokenType = Z80Tokens.DIRECTIVE
                 return
             }
+
+            // If it started with a dot but is not a directive, it is a local label reference / identifier (e.g. `jp .local`)
+            if (word.startsWith(".")) {
+                tokenType = Z80Tokens.IDENTIFIER
+                return
+            }
+
             // Check for Z80 instruction
             val upper = word.uppercase()
             if (Z80_INSTRUCTIONS.contains(upper)) {
                 tokenType = Z80Tokens.INSTRUCTION
                 return
             }
+
             // Check for Z80 register
             if (Z80_REGISTERS.contains(upper)) {
                 tokenType = Z80Tokens.REGISTER
                 return
             }
-            // Check for Z80 directive
-            if (Z80_DIRECTIVES.contains(word.lowercase())) {
-                tokenType = Z80Tokens.DIRECTIVE
-                return
-            }
+
             tokenType = Z80Tokens.IDENTIFIER
             return
         }
 
         // Operators and delimiters
         when (bufferSequence[pos]) {
-            '+', '-', '*', '/', '=', '<', '>', '!', '~', '^', '&', '|', '#' -> {
+            '+', '-', '*', '/', '=', '<', '>', '!', '~', '^', '&', '|', '#', '.' -> {
                 buffer.append(bufferSequence[pos++])
                 tokenType = Z80Tokens.OPERATOR
             }
-            ',', '(', ')', '[', ']', '{', '}' -> {
+            ',', '(', ')', '[', ']', '{', '}', ':' -> {
                 buffer.append(bufferSequence[pos++])
                 tokenType = Z80Tokens.DELIMITER
             }
@@ -286,9 +288,12 @@ class Z80SimpleLexer : Lexer() {
         )
 
         private val Z80_DIRECTIVES = setOf(
-            "org", "db", "dw", "ds", "defb", "defw", "defm", "defc",
+            "org", "db", "dw", "ds", "defb", "defw", "defm", "defc", "defs",
             "equ", "equs", "if", "else", "endif", "end",
-            "macro", "endm", "include", "assert"
+            "macro", "endm", "include", "incbin", "assert", "fail",
+            "block", "endblock", "repeat", "endrep", "while", "endwhile",
+            "section", "endsect", "public", "global", "export", "import", "extern",
+            "align", "space", "times", "readonly", "readwrite", "binary", "insert", "read", "set"
         )
     }
 }

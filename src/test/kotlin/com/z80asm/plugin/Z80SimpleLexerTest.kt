@@ -162,6 +162,63 @@ class Z80SimpleLexerTest {
     }
 
     @Test
+    fun testLocalLabels() {
+        val text = ".local: ld a, 1\n.loop:\n dec a\n jr nz, .loop\n jp .local"
+        val tokens = lex(text).filter { it.first != Z80Tokens.WHITESPACE.toString() && it.first != Z80Tokens.NEWLINE.toString() }
+
+        assertEquals(Pair(Z80Tokens.LABEL.toString(), ".local:"), tokens[0])
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "ld"), tokens[1])
+        assertEquals(Pair(Z80Tokens.REGISTER.toString(), "a"), tokens[2])
+        assertEquals(Pair(Z80Tokens.DELIMITER.toString(), ","), tokens[3])
+        assertEquals(Pair(Z80Tokens.NUMBER.toString(), "1"), tokens[4])
+
+        assertEquals(Pair(Z80Tokens.LABEL.toString(), ".loop:"), tokens[5])
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "dec"), tokens[6])
+        assertEquals(Pair(Z80Tokens.REGISTER.toString(), "a"), tokens[7])
+
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "jr"), tokens[8])
+        assertEquals(Pair(Z80Tokens.IDENTIFIER.toString(), "nz"), tokens[9])
+        assertEquals(Pair(Z80Tokens.DELIMITER.toString(), ","), tokens[10])
+        assertEquals(Pair(Z80Tokens.IDENTIFIER.toString(), ".loop"), tokens[11])
+
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "jp"), tokens[12])
+        assertEquals(Pair(Z80Tokens.IDENTIFIER.toString(), ".local"), tokens[13])
+    }
+
+    @Test
+    fun testNumericAndUnderscoreLocalLabels() {
+        val text = ".1: ._sub:"
+        val tokens = lex(text).filter { it.first != Z80Tokens.WHITESPACE.toString() }
+        assertEquals(Pair(Z80Tokens.LABEL.toString(), ".1:"), tokens[0])
+        assertEquals(Pair(Z80Tokens.LABEL.toString(), "._sub:"), tokens[1])
+    }
+
+    @Test
+    fun testStandardAndDotDirectives() {
+        val text = "org $8000\n.org $8000\n.db 1, 2\ndb 1, 2"
+        val tokens = lex(text).filter { it.first != Z80Tokens.WHITESPACE.toString() && it.first != Z80Tokens.NEWLINE.toString() }
+        assertEquals(Pair(Z80Tokens.DIRECTIVE.toString(), "org"), tokens[0])
+        assertEquals(Pair(Z80Tokens.NUMBER.toString(), "$8000"), tokens[1])
+        assertEquals(Pair(Z80Tokens.DIRECTIVE.toString(), ".org"), tokens[2])
+        assertEquals(Pair(Z80Tokens.NUMBER.toString(), "$8000"), tokens[3])
+        assertEquals(Pair(Z80Tokens.DIRECTIVE.toString(), ".db"), tokens[4])
+        assertEquals(Pair(Z80Tokens.NUMBER.toString(), "1"), tokens[5])
+        assertEquals(Pair(Z80Tokens.DELIMITER.toString(), ","), tokens[6])
+        assertEquals(Pair(Z80Tokens.NUMBER.toString(), "2"), tokens[7])
+        assertEquals(Pair(Z80Tokens.DIRECTIVE.toString(), "db"), tokens[8])
+    }
+
+    @Test
+    fun testNoBadCharacterOnColonOrDot() {
+        val text = ".local: nop : nop"
+        val tokens = lex(text).filter { it.first != Z80Tokens.WHITESPACE.toString() }
+        assertEquals(Pair(Z80Tokens.LABEL.toString(), ".local:"), tokens[0])
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "nop"), tokens[1])
+        assertEquals(Pair(Z80Tokens.DELIMITER.toString(), ":"), tokens[2])
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "nop"), tokens[3])
+    }
+
+    @Test
     fun testRestorePosition() {
         val text = "ld a, b"
         val lexer = Z80SimpleLexer()

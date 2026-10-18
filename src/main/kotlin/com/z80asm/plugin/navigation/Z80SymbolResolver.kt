@@ -137,7 +137,12 @@ object Z80SymbolResolver {
 
         val allDefs = getAllDefinitionsInFile(file)
         val matching = allDefs.filter { it.name.equals(cleanName, ignoreCase = true) }
-        return matching.sortedByDescending { it.name == cleanName }
+        if (matching.isNotEmpty()) {
+            return matching.sortedByDescending { it.name == cleanName }
+        }
+        val stripped = cleanName.removePrefix(".")
+        val fallback = allDefs.filter { it.name.removePrefix(".").equals(stripped, ignoreCase = true) }
+        return fallback.sortedByDescending { it.name.removePrefix(".") == stripped }
     }
 
     fun getAllDefinitionsInFile(file: PsiFile): List<Z80SymbolDefinition> {

@@ -42,6 +42,30 @@ class Z80NavigationTest : BasePlatformTestCase() {
         assertEquals("start:", startTargets[0].text)
     }
 
+    fun testLocalLabelNavigation() {
+        val file = myFixture.configureByText(
+            "local_labels.z80",
+            """
+            main:
+                ld b, 10
+            .local:
+                djnz .local
+                jp .local
+            """.trimIndent()
+        )
+
+        val handler = Z80GotoDeclarationHandler()
+
+        val usageOffset = file.text.indexOf("jp .local") + "jp ".length
+        val elementAtUsage = file.findElementAt(usageOffset)
+        assertNotNull(elementAtUsage)
+
+        val targets = handler.getGotoDeclarationTargets(elementAtUsage, usageOffset, myFixture.editor)
+        assertNotNull(targets)
+        assertEquals(1, targets!!.size)
+        assertEquals(".local:", targets[0].text)
+    }
+
     fun testMacroNavigation() {
         val file = myFixture.configureByText(
             "macro_test.z80",

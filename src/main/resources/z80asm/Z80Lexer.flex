@@ -80,14 +80,13 @@ Z80Register = A | B | C | D | E | H | L | F |
     "0b" {Digit}+                { return TokenType(5); }
     "0B" {Digit}+                { return TokenType(5); }
     {Digit}+                     { return TokenType(5); }
-    {Letter} ({Letter}|{Digit})* ":" { return TokenType(4); }
-    "." ({Letter}+)              { return TokenType(8); }
+    ("." | {Letter}) ({Letter}|{Digit})* ":" { return TokenType(4); }
+    "."? {Z80Directive}          { return TokenType(8); }
     {Z80Instruction}             { return TokenType(2); }
-    {Z80Directive}               { return TokenType(8); }
     {Z80Register}                { return TokenType(3); }
-    "+" | "-" | "*" | "/" | "=" | "<" | ">" | "!" | "~" | "^" | "&" | "|" | "#" { return TokenType(12); }
-    "," | "(" | ")" | "[" | "]" | "{" | "}" { return TokenType(13); }
-    {Letter} ({Letter}|{Digit})* { return TokenType(11); }
+    "+" | "-" | "*" | "/" | "=" | "<" | ">" | "!" | "~" | "^" | "&" | "|" | "#" | "." { return TokenType(12); }
+    "," | "(" | ")" | "[" | "]" | "{" | "}" | ":" { return TokenType(13); }
+    ("." | {Letter}) ({Letter}|{Digit})* { return TokenType(11); }
     {Whitespace}+                { /* skip */ }
     "\r\n" | "\n" | "\f"         { /* skip */ }
     .                            { return com.intellij.core.CoreTokenTypes.BAD; }
