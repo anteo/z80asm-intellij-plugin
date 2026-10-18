@@ -2,7 +2,7 @@
 
 A feature-rich Z80 assembly language plugin for JetBrains IDEs (IntelliJ IDEA, CLion, WebStorm, and other IntelliJ Platform-based IDEs), designed specifically to optimize developer productivity and retro-computing workflows targeting the **z80asm** assembler.
 
-> **Note:** This project is **vibecoded** — developed and curated with modern AI-assisted engineering and iterative vibecoding workflows to deliver a highly responsive and integrated retro-development environment.
+> **Note:** This project is **vibecoded** — developed and curated with modern AI-assisted engineering and iterative vibecoding workflows to deliver a highly responsive and integrated retro-development environment that's full of bugs.
 
 ---
 
