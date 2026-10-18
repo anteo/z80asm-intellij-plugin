@@ -146,6 +146,7 @@ class Z80DefinitionToolWindowPanel(
         val activeFile = getActivePsiFile()
         val requestId = topFileRequestCounter.incrementAndGet()
         ReadAction.nonBlocking<String> { computeTopFileName(activeFile) }
+            .withDocumentsCommitted(project)
             .inSmartMode(project)
             .expireWith(this)
             .coalesceBy(this, TOP_FILE_COALESCE_KEY)
@@ -255,6 +256,7 @@ class Z80DefinitionToolWindowPanel(
             // 2. Symbol definitions search (including cross-module include hierarchy)
             Z80SymbolResolver.findSymbolDefinitions(project, targetFile, symbolName).firstOrNull()
         }
+            .withDocumentsCommitted(project)
             .inSmartMode(project)
             .expireWith(this)
             .coalesceBy(this, CARET_COALESCE_KEY)
@@ -408,11 +410,14 @@ class Z80DefinitionToolWindowPanel(
         val text = document.text
         if (text.isEmpty() || offset < 0 || offset > text.length) return
 
-        PsiDocumentManager.getInstance(project).commitDocument(document)
-        val psiFile = getPsiFile(editor)?.takeIf { it.isValid } ?: return
+        val virtualFile = FileDocumentManager.getInstance().getFile(document) ?: return
         val requestId = caretRequestCounter.incrementAndGet()
 
-        ReadAction.nonBlocking<Z80SymbolDefinition?> { resolveCaretDefinition(psiFile, text, offset) }
+        ReadAction.nonBlocking<Z80SymbolDefinition?> {
+            val psiFile = PsiManager.getInstance(project).findFile(virtualFile)?.takeIf { it.isValid } ?: return@nonBlocking null
+            resolveCaretDefinition(psiFile, document.text, offset)
+        }
+            .withDocumentsCommitted(project)
             .inSmartMode(project)
             .expireWith(this)
             .coalesceBy(this, CARET_COALESCE_KEY)

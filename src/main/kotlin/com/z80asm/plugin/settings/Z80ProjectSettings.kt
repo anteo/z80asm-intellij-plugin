@@ -20,6 +20,8 @@ class Z80ProjectSettings(private val project: Project) : PersistentStateComponen
     class State {
         var mainFilePath: String = ""
         var targetPlatform: String = "core"
+        var z80asmPath: String = "z80asm"
+        var showGutterAddresses: Boolean = true
     }
 
     private var myState = State()
@@ -40,6 +42,18 @@ class Z80ProjectSettings(private val project: Project) : PersistentStateComponen
         get() = myState.targetPlatform
         set(value) {
             myState.targetPlatform = value
+        }
+
+    var z80asmPath: String
+        get() = myState.z80asmPath
+        set(value) {
+            myState.z80asmPath = value
+        }
+
+    var showGutterAddresses: Boolean
+        get() = myState.showGutterAddresses
+        set(value) {
+            myState.showGutterAddresses = value
         }
 
     fun getMainVirtualFile(): VirtualFile? {

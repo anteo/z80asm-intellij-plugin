@@ -64,6 +64,10 @@
     <psi.referenceContributor language="Z80"
                               implementation="com.z80asm.plugin.reference.Z80ReferenceContributor"/>
 
+    <!-- Gutter Line Marker for Assembled Addresses -->
+    <codeInsight.lineMarkerProvider language="Z80"
+                                    implementationClass="com.z80asm.plugin.gutter.Z80AddressLineMarkerProvider"/>
+
     <!-- Z80 Documentation Tool Window -->
     <toolWindow id="Z80 Documentation"
                 anchor="right"
@@ -78,6 +82,7 @@
 
     <!-- Settings & State Services -->
     <projectService serviceImplementation="com.z80asm.plugin.settings.Z80ProjectSettings"/>
+    <projectService serviceImplementation="com.z80asm.plugin.assembler.Z80AddressCacheService"/>
     <projectConfigurable instance="com.z80asm.plugin.settings.Z80SettingsConfigurable"
                          id="com.z80asm.plugin.settings"
                          displayName="Z80 Assembly"/>
