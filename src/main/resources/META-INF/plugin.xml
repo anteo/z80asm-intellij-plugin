@@ -78,13 +78,19 @@
 
     <!-- Settings & State Services -->
     <projectService serviceImplementation="com.z80asm.plugin.settings.Z80ProjectSettings"/>
+    <projectService serviceImplementation="com.z80asm.plugin.assembler.Z80AssemblerService"/>
+    <projectService serviceImplementation="com.z80asm.plugin.gutter.Z80HexGutterManager"/>
     <projectConfigurable instance="com.z80asm.plugin.settings.Z80SettingsConfigurable"
                          id="com.z80asm.plugin.settings"
                          displayName="Z80 Assembly"/>
+
+    <editorFactoryListener implementation="com.z80asm.plugin.gutter.Z80EditorFactoryListener"/>
   </extensions>
 
   <projectListeners>
     <listener class="com.z80asm.plugin.documentation.Z80DocumentationAutoOpener"
+              topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"/>
+    <listener class="com.z80asm.plugin.gutter.Z80HexGutterFileEditorListener"
               topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"/>
   </projectListeners>
 

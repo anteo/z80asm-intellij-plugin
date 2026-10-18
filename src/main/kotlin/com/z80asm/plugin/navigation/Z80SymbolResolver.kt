@@ -11,6 +11,7 @@ import com.intellij.psi.util.CachedValuesManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
+import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.openapi.vfs.VirtualFileVisitor
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
@@ -541,7 +542,7 @@ object Z80SymbolResolver {
         val result = mutableListOf<VirtualFile>()
         val seen = mutableSetOf<String>()
 
-        // 1. FileTypeIndex
+        // 1. FileTypeIndex & FilenameIndex
         try {
             val indexed = FileTypeIndex.getFiles(Z80FileType, GlobalSearchScope.projectScope(project))
             for (vf in indexed) {
@@ -550,6 +551,18 @@ object Z80SymbolResolver {
                 }
             }
         } catch (_: Exception) {}
+
+        val extensions = listOf("z80", "asm", "asm80", "inc", "mac", "s")
+        for (ext in extensions) {
+            try {
+                val files = com.intellij.psi.search.FilenameIndex.getAllFilesByExt(project, ext, GlobalSearchScope.projectScope(project))
+                for (vf in files) {
+                    if (vf.isValid && seen.add(vf.path)) {
+                        result.add(vf)
+                    }
+                }
+            } catch (_: Exception) {}
+        }
 
         // 2. ProjectRootManager content roots traversal
         try {
@@ -569,7 +582,7 @@ object Z80SymbolResolver {
 
         // 3. Base path traversal
         val basePath = project.basePath
-        if (basePath != null) {
+        if (basePath != null && File(basePath).exists()) {
             val baseDir = LocalFileSystem.getInstance().findFileByPath(basePath)
             if (baseDir != null && !rootsContain(ProjectRootManager.getInstance(project).contentRoots, baseDir)) {
                 VfsUtilCore.visitChildrenRecursively(baseDir, object : VirtualFileVisitor<Void>() {
@@ -624,7 +637,7 @@ object Z80SymbolResolver {
 
         // 2. Search project content roots and base path for relative path
         val basePath = project.basePath
-        if (basePath != null) {
+        if (basePath != null && File(basePath).exists()) {
             val baseDir = LocalFileSystem.getInstance().findFileByPath(basePath)
             if (baseDir != null) {
                 val direct = baseDir.findFileByRelativePath(cleanPath)
