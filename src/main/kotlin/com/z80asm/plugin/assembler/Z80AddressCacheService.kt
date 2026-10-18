@@ -165,10 +165,12 @@ class Z80AddressCacheService(private val project: Project) : Disposable {
 
         try {
             val settings = Z80ProjectSettings.getInstance(project)
-            val mainVf = settings.getMainVirtualFile()
-                ?: preferredVirtualFile
-                ?: getActiveOrOpenEditorVirtualFile()
-                ?: Z80SymbolResolver.getAllProjectZ80VirtualFiles(project).firstOrNull()
+            val mainVf = Z80SymbolResolver.runReadActionSafely {
+                settings.getMainVirtualFile()
+                    ?: preferredVirtualFile
+                    ?: getActiveOrOpenEditorVirtualFile()
+                    ?: Z80SymbolResolver.getAllProjectZ80VirtualFiles(project).firstOrNull()
+            }
 
             if (mainVf == null || !mainVf.isValid) {
                 return Z80AssemblyResult(emptyMap(), listOf("No Z80 source file found"), false, null)
@@ -211,14 +213,16 @@ class Z80AddressCacheService(private val project: Project) : Disposable {
     }
 
     private fun getActiveOrOpenEditorVirtualFile(): VirtualFile? {
-        return try {
-            val fileEditorManager = FileEditorManager.getInstance(project)
-            val selected = fileEditorManager.selectedFiles.firstOrNull { it.isValid && isZ80FileName(it.name) }
-            if (selected != null) return selected
+        return Z80SymbolResolver.runReadActionSafely {
+            try {
+                val fileEditorManager = FileEditorManager.getInstance(project)
+                val selected = fileEditorManager.selectedFiles.firstOrNull { it.isValid && isZ80FileName(it.name) }
+                if (selected != null) return@runReadActionSafely selected
 
-            fileEditorManager.openFiles.firstOrNull { it.isValid && isZ80FileName(it.name) }
-        } catch (_: Exception) {
-            null
+                fileEditorManager.openFiles.firstOrNull { it.isValid && isZ80FileName(it.name) }
+            } catch (_: Exception) {
+                null
+            }
         }
     }
 
@@ -246,8 +250,10 @@ class Z80AddressCacheService(private val project: Project) : Disposable {
                 val targetFile = File(tempDir, relPath)
                 targetFile.parentFile?.mkdirs()
 
-                val doc = docManager.getCachedDocument(vf) ?: docManager.getDocument(vf)
-                val text = doc?.text ?: try { VfsUtilCore.loadText(vf) } catch (e: Exception) { "" }
+                val text = Z80SymbolResolver.runReadActionSafely {
+                    val doc = docManager.getCachedDocument(vf) ?: docManager.getDocument(vf)
+                    doc?.text ?: try { VfsUtilCore.loadText(vf) } catch (e: Exception) { "" }
+                }
                 targetFile.writeText(text)
 
                 if (vf == mainVf || vf.name == mainVf.name) {
@@ -257,8 +263,10 @@ class Z80AddressCacheService(private val project: Project) : Disposable {
 
             if (tempMainFile == null || !tempMainFile.exists()) {
                 tempMainFile = File(tempDir, mainVf.name)
-                val doc = docManager.getCachedDocument(mainVf) ?: docManager.getDocument(mainVf)
-                val text = doc?.text ?: try { VfsUtilCore.loadText(mainVf) } catch (e: Exception) { "" }
+                val text = Z80SymbolResolver.runReadActionSafely {
+                    val doc = docManager.getCachedDocument(mainVf) ?: docManager.getDocument(mainVf)
+                    doc?.text ?: try { VfsUtilCore.loadText(mainVf) } catch (e: Exception) { "" }
+                }
                 tempMainFile.writeText(text)
             }
 

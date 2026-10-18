@@ -57,34 +57,38 @@ class Z80ProjectSettings(private val project: Project) : PersistentStateComponen
         }
 
     fun getMainVirtualFile(): VirtualFile? {
-        val path = myState.mainFilePath.trim()
-        if (path.isEmpty()) return null
+        return Z80SymbolResolver.runReadActionSafely {
+            val path = myState.mainFilePath.trim()
+            if (path.isEmpty()) return@runReadActionSafely null
 
-        // Try relative to project base directory
-        val baseDir = project.basePath?.let { LocalFileSystem.getInstance().findFileByPath(it) }
-        if (baseDir != null) {
-            val relativeFile = baseDir.findFileByRelativePath(path)
-            if (relativeFile != null && relativeFile.isValid) return relativeFile
-        }
-
-        // Try absolute path
-        val directFile = LocalFileSystem.getInstance().findFileByPath(path)
-        if (directFile != null && directFile.isValid) return directFile
-
-        // Try by file name from project roots
-        val fileName = File(path).name
-        for (vf in Z80SymbolResolver.getAllProjectZ80VirtualFiles(project)) {
-            if (vf.name.equals(fileName, ignoreCase = true) || vf.path.endsWith(path)) {
-                return vf
+            // Try relative to project base directory
+            val baseDir = project.basePath?.let { LocalFileSystem.getInstance().findFileByPath(it) }
+            if (baseDir != null) {
+                val relativeFile = baseDir.findFileByRelativePath(path)
+                if (relativeFile != null && relativeFile.isValid) return@runReadActionSafely relativeFile
             }
-        }
 
-        return null
+            // Try absolute path
+            val directFile = LocalFileSystem.getInstance().findFileByPath(path)
+            if (directFile != null && directFile.isValid) return@runReadActionSafely directFile
+
+            // Try by file name from project roots
+            val fileName = File(path).name
+            for (vf in Z80SymbolResolver.getAllProjectZ80VirtualFiles(project)) {
+                if (vf.name.equals(fileName, ignoreCase = true) || vf.path.endsWith(path)) {
+                    return@runReadActionSafely vf
+                }
+            }
+
+            null
+        }
     }
 
     fun getMainPsiFile(): PsiFile? {
-        val vf = getMainVirtualFile() ?: return null
-        return PsiManager.getInstance(project).findFile(vf)
+        return Z80SymbolResolver.runReadActionSafely {
+            val vf = getMainVirtualFile() ?: return@runReadActionSafely null
+            PsiManager.getInstance(project).findFile(vf)
+        }
     }
 
     fun setMainFile(file: VirtualFile?) {

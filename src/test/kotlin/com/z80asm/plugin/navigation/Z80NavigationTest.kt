@@ -399,4 +399,31 @@ class Z80NavigationTest : BasePlatformTestCase() {
         assertEquals("MATH_PI_APPROX", defs[0].name)
         assertEquals("lib_math.asm", defs[0].element.containingFile?.name)
     }
+
+    fun testBackgroundThreadFileResolutionWithoutReadAction() {
+        myFixture.addFileToProject(
+            "bg_test.z80",
+            """
+            bg_label:
+                nop
+            """.trimIndent()
+        )
+
+        val executor = java.util.concurrent.Executors.newSingleThreadExecutor()
+        try {
+            val future = executor.submit(java.util.concurrent.Callable {
+                val files = Z80SymbolResolver.getAllProjectZ80VirtualFiles(project)
+                val psiFiles = Z80SymbolResolver.getAllProjectZ80Files(project)
+                val defs = Z80SymbolResolver.findSymbolDefinitions(project, null, "bg_label")
+                Triple(files, psiFiles, defs)
+            })
+
+            val result = future.get(5, java.util.concurrent.TimeUnit.SECONDS)
+            assertTrue(result.first.any { it.name == "bg_test.z80" })
+            assertTrue(result.second.any { it.name == "bg_test.z80" })
+            assertTrue(result.third.any { it.name == "bg_label" })
+        } finally {
+            executor.shutdownNow()
+        }
+    }
 }

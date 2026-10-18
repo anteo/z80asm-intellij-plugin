@@ -1,6 +1,7 @@
 package com.z80asm.plugin.navigation
 
 import com.intellij.lang.ASTNode
+import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectRootManager
 import com.intellij.openapi.util.Key
@@ -33,6 +34,15 @@ data class Z80IncludeEntry(
 )
 
 object Z80SymbolResolver {
+
+    fun <T> runReadActionSafely(block: () -> T): T {
+        val app = ApplicationManager.getApplication()
+        return if (app == null || app.isReadAccessAllowed) {
+            block()
+        } else {
+            app.runReadAction<T>(block)
+        }
+    }
 
     private val DATA_DIRECTIVES = setOf(
         "db", "dw", "ds", "defb", "defw", "defm", "defc",
@@ -69,66 +79,68 @@ object Z80SymbolResolver {
         currentFile: PsiFile?,
         symbolName: String
     ): List<Z80SymbolDefinition> {
-        val cleanName = normalizeSymbolName(symbolName)
-        if (cleanName.isEmpty()) return emptyList()
+        return runReadActionSafely {
+            val cleanName = normalizeSymbolName(symbolName)
+            if (cleanName.isEmpty()) return@runReadActionSafely emptyList()
 
-        // 0. Check if symbol is a file reference directly
-        if (cleanName.contains(".") || cleanName.endsWith(".asm") || cleanName.endsWith(".z80") || cleanName.endsWith(".inc")) {
-            val fileRef = findFileReference(project, currentFile, cleanName)
-            if (fileRef != null) {
-                return listOf(
-                    Z80SymbolDefinition(
-                        name = fileRef.name,
-                        type = Z80SymbolType.FILE,
-                        element = fileRef,
-                        offset = 0,
-                        description = "File '${fileRef.name}'"
+            // 0. Check if symbol is a file reference directly
+            if (cleanName.contains(".") || cleanName.endsWith(".asm") || cleanName.endsWith(".z80") || cleanName.endsWith(".inc")) {
+                val fileRef = findFileReference(project, currentFile, cleanName)
+                if (fileRef != null) {
+                    return@runReadActionSafely listOf(
+                        Z80SymbolDefinition(
+                            name = fileRef.name,
+                            type = Z80SymbolType.FILE,
+                            element = fileRef,
+                            offset = 0,
+                            description = "File '${fileRef.name}'"
+                        )
                     )
-                )
+                }
             }
-        }
 
-        // 1. Search in current file first
-        if (currentFile != null) {
-            val fileDefs = findDefinitionsInFile(currentFile, cleanName)
-            if (fileDefs.isNotEmpty()) {
-                return fileDefs
+            // 1. Search in current file first
+            if (currentFile != null) {
+                val fileDefs = findDefinitionsInFile(currentFile, cleanName)
+                if (fileDefs.isNotEmpty()) {
+                    return@runReadActionSafely fileDefs
+                }
             }
-        }
 
-        // 2. Search across include hierarchy / top file ordered sequence
-        // This ensures if file A is included before file B in top file, file B finds file A's definitions!
-        val orderedFiles = getIncludeOrderedFiles(project, currentFile)
-        val visitedFiles = mutableSetOf<VirtualFile>()
-        currentFile?.virtualFile?.let { visitedFiles.add(it) }
+            // 2. Search across include hierarchy / top file ordered sequence
+            // This ensures if file A is included before file B in top file, file B finds file A's definitions!
+            val orderedFiles = getIncludeOrderedFiles(project, currentFile)
+            val visitedFiles = mutableSetOf<VirtualFile>()
+            currentFile?.virtualFile?.let { visitedFiles.add(it) }
 
-        val includeDefs = mutableListOf<Z80SymbolDefinition>()
-        for (file in orderedFiles) {
-            val vf = file.virtualFile ?: continue
-            if (!visitedFiles.add(vf)) continue
+            val includeDefs = mutableListOf<Z80SymbolDefinition>()
+            for (file in orderedFiles) {
+                val vf = file.virtualFile ?: continue
+                if (!visitedFiles.add(vf)) continue
 
-            val defs = findDefinitionsInFile(file, cleanName)
-            if (defs.isNotEmpty()) {
-                includeDefs.addAll(defs)
+                val defs = findDefinitionsInFile(file, cleanName)
+                if (defs.isNotEmpty()) {
+                    includeDefs.addAll(defs)
+                }
             }
+
+            if (includeDefs.isNotEmpty()) {
+                return@runReadActionSafely includeDefs.sortedByDescending { it.name == cleanName }
+            }
+
+            // 3. Search across all other project assembly files as fallback
+            val projectDefs = mutableListOf<Z80SymbolDefinition>()
+            val allFiles = getAllProjectZ80Files(project)
+            for (file in allFiles) {
+                val vf = file.virtualFile ?: continue
+                if (!visitedFiles.add(vf)) continue
+
+                projectDefs.addAll(findDefinitionsInFile(file, cleanName))
+            }
+
+            // Sort exact case matches first
+            projectDefs.sortedByDescending { it.name == cleanName }
         }
-
-        if (includeDefs.isNotEmpty()) {
-            return includeDefs.sortedByDescending { it.name == cleanName }
-        }
-
-        // 3. Search across all other project assembly files as fallback
-        val projectDefs = mutableListOf<Z80SymbolDefinition>()
-        val allFiles = getAllProjectZ80Files(project)
-        for (file in allFiles) {
-            val vf = file.virtualFile ?: continue
-            if (!visitedFiles.add(vf)) continue
-
-            projectDefs.addAll(findDefinitionsInFile(file, cleanName))
-        }
-
-        // Sort exact case matches first
-        return projectDefs.sortedByDescending { it.name == cleanName }
     }
 
     fun findDefinitionsInFile(file: PsiFile, symbolName: String): List<Z80SymbolDefinition> {
@@ -529,67 +541,71 @@ object Z80SymbolResolver {
     private val PROJECT_Z80_FILES_KEY = Key.create<CachedValue<List<VirtualFile>>>("z80asm.project.z80.files")
 
     fun getAllProjectZ80VirtualFiles(project: Project): List<VirtualFile> {
-        return CachedValuesManager.getManager(project).getCachedValue(
-            project,
-            PROJECT_Z80_FILES_KEY,
-            {
-                CachedValueProvider.Result.create(
-                    computeAllProjectZ80VirtualFiles(project),
-                    PsiModificationTracker.MODIFICATION_COUNT
-                )
-            },
-            false
-        )
+        return runReadActionSafely {
+            CachedValuesManager.getManager(project).getCachedValue(
+                project,
+                PROJECT_Z80_FILES_KEY,
+                {
+                    CachedValueProvider.Result.create(
+                        computeAllProjectZ80VirtualFiles(project),
+                        PsiModificationTracker.MODIFICATION_COUNT
+                    )
+                },
+                false
+            )
+        }
     }
 
     private fun computeAllProjectZ80VirtualFiles(project: Project): List<VirtualFile> {
-        val result = mutableListOf<VirtualFile>()
-        val seen = mutableSetOf<String>()
+        return runReadActionSafely {
+            val result = mutableListOf<VirtualFile>()
+            val seen = mutableSetOf<String>()
 
-        // 1. FileTypeIndex
-        try {
-            val indexed = FileTypeIndex.getFiles(Z80FileType, GlobalSearchScope.projectScope(project))
-            for (vf in indexed) {
-                if (vf.isValid && seen.add(vf.path)) {
-                    result.add(vf)
+            // 1. FileTypeIndex
+            try {
+                val indexed = FileTypeIndex.getFiles(Z80FileType, GlobalSearchScope.projectScope(project))
+                for (vf in indexed) {
+                    if (vf.isValid && seen.add(vf.path)) {
+                        result.add(vf)
+                    }
+                }
+            } catch (_: Exception) {}
+
+            // 2. ProjectRootManager content roots traversal
+            try {
+                val roots = ProjectRootManager.getInstance(project).contentRoots
+                for (root in roots) {
+                    VfsUtilCore.visitChildrenRecursively(root, object : VirtualFileVisitor<Void>() {
+                        override fun visitFile(file: VirtualFile): Boolean {
+                            if (file.isDirectory) return true
+                            if (isZ80VirtualFile(file) && seen.add(file.path)) {
+                                result.add(file)
+                            }
+                            return true
+                        }
+                    })
+                }
+            } catch (_: Exception) {}
+
+            // 3. Base path traversal
+            val basePath = project.basePath
+            if (basePath != null) {
+                val baseDir = LocalFileSystem.getInstance().findFileByPath(basePath)
+                if (baseDir != null && !rootsContain(ProjectRootManager.getInstance(project).contentRoots, baseDir)) {
+                    VfsUtilCore.visitChildrenRecursively(baseDir, object : VirtualFileVisitor<Void>() {
+                        override fun visitFile(file: VirtualFile): Boolean {
+                            if (file.isDirectory) return true
+                            if (isZ80VirtualFile(file) && seen.add(file.path)) {
+                                result.add(file)
+                            }
+                            return true
+                        }
+                    })
                 }
             }
-        } catch (_: Exception) {}
 
-        // 2. ProjectRootManager content roots traversal
-        try {
-            val roots = ProjectRootManager.getInstance(project).contentRoots
-            for (root in roots) {
-                VfsUtilCore.visitChildrenRecursively(root, object : VirtualFileVisitor<Void>() {
-                    override fun visitFile(file: VirtualFile): Boolean {
-                        if (file.isDirectory) return true
-                        if (isZ80VirtualFile(file) && seen.add(file.path)) {
-                            result.add(file)
-                        }
-                        return true
-                    }
-                })
-            }
-        } catch (_: Exception) {}
-
-        // 3. Base path traversal
-        val basePath = project.basePath
-        if (basePath != null) {
-            val baseDir = LocalFileSystem.getInstance().findFileByPath(basePath)
-            if (baseDir != null && !rootsContain(ProjectRootManager.getInstance(project).contentRoots, baseDir)) {
-                VfsUtilCore.visitChildrenRecursively(baseDir, object : VirtualFileVisitor<Void>() {
-                    override fun visitFile(file: VirtualFile): Boolean {
-                        if (file.isDirectory) return true
-                        if (isZ80VirtualFile(file) && seen.add(file.path)) {
-                            result.add(file)
-                        }
-                        return true
-                    }
-                })
-            }
+            result
         }
-
-        return result
     }
 
     private fun rootsContain(roots: Array<VirtualFile>?, target: VirtualFile): Boolean {
@@ -598,8 +614,10 @@ object Z80SymbolResolver {
     }
 
     fun getAllProjectZ80Files(project: Project): List<PsiFile> {
-        val psiManager = PsiManager.getInstance(project)
-        return getAllProjectZ80VirtualFiles(project).mapNotNull { psiManager.findFile(it) }
+        return runReadActionSafely {
+            val psiManager = PsiManager.getInstance(project)
+            getAllProjectZ80VirtualFiles(project).mapNotNull { psiManager.findFile(it) }
+        }
     }
 
     fun isZ80VirtualFile(file: VirtualFile): Boolean {
@@ -609,60 +627,62 @@ object Z80SymbolResolver {
     }
 
     fun findFileReference(project: Project, currentFile: PsiFile?, pathString: String): PsiFile? {
-        val cleanPath = pathString.trim('\"', '\'', '<', '>', ' ', '\t')
-        if (cleanPath.isEmpty()) return null
+        return runReadActionSafely {
+            val cleanPath = pathString.trim('\"', '\'', '<', '>', ' ', '\t')
+            if (cleanPath.isEmpty()) return@runReadActionSafely null
 
-        val fileName = File(cleanPath).name
+            val fileName = File(cleanPath).name
 
-        // 1. Check relative to current file's parent directory
-        val currentVirtualFile = currentFile?.virtualFile
-        if (currentVirtualFile != null) {
-            val parentDir = currentVirtualFile.parent
-            if (parentDir != null) {
-                val targetVirtualFile = parentDir.findFileByRelativePath(cleanPath)
-                if (targetVirtualFile != null && targetVirtualFile.isValid) {
-                    val psiFile = PsiManager.getInstance(project).findFile(targetVirtualFile)
-                    if (psiFile != null) return psiFile
+            // 1. Check relative to current file's parent directory
+            val currentVirtualFile = currentFile?.virtualFile
+            if (currentVirtualFile != null) {
+                val parentDir = currentVirtualFile.parent
+                if (parentDir != null) {
+                    val targetVirtualFile = parentDir.findFileByRelativePath(cleanPath)
+                    if (targetVirtualFile != null && targetVirtualFile.isValid) {
+                        val psiFile = PsiManager.getInstance(project).findFile(targetVirtualFile)
+                        if (psiFile != null) return@runReadActionSafely psiFile
+                    }
                 }
             }
-        }
 
-        // 2. Search project content roots and base path for relative path
-        val basePath = project.basePath
-        if (basePath != null) {
-            val baseDir = LocalFileSystem.getInstance().findFileByPath(basePath)
-            if (baseDir != null) {
-                val direct = baseDir.findFileByRelativePath(cleanPath)
-                if (direct != null && direct.isValid) {
-                    val psiFile = PsiManager.getInstance(project).findFile(direct)
-                    if (psiFile != null) return psiFile
+            // 2. Search project content roots and base path for relative path
+            val basePath = project.basePath
+            if (basePath != null) {
+                val baseDir = LocalFileSystem.getInstance().findFileByPath(basePath)
+                if (baseDir != null) {
+                    val direct = baseDir.findFileByRelativePath(cleanPath)
+                    if (direct != null && direct.isValid) {
+                        val psiFile = PsiManager.getInstance(project).findFile(direct)
+                        if (psiFile != null) return@runReadActionSafely psiFile
+                    }
                 }
             }
-        }
 
-        // 3. Search project scope for matching file name using FilenameIndex
-        try {
-            val matchingFiles = FilenameIndex.getVirtualFilesByName(fileName, GlobalSearchScope.projectScope(project))
+            // 3. Search project scope for matching file name using FilenameIndex
+            try {
+                val matchingFiles = FilenameIndex.getVirtualFilesByName(fileName, GlobalSearchScope.projectScope(project))
+                val psiManager = PsiManager.getInstance(project)
+                for (vf in matchingFiles) {
+                    if (vf.isValid && (vf.path.endsWith(cleanPath) || vf.name.equals(fileName, ignoreCase = true))) {
+                        val psiFile = psiManager.findFile(vf)
+                        if (psiFile != null) return@runReadActionSafely psiFile
+                    }
+                }
+            } catch (_: Exception) {}
+
+            // 4. Search all scanned project virtual files
+            val allVfs = getAllProjectZ80VirtualFiles(project)
             val psiManager = PsiManager.getInstance(project)
-            for (vf in matchingFiles) {
-                if (vf.isValid && (vf.path.endsWith(cleanPath) || vf.name.equals(fileName, ignoreCase = true))) {
+            for (vf in allVfs) {
+                if (vf.name.equals(fileName, ignoreCase = true) || vf.path.endsWith(cleanPath)) {
                     val psiFile = psiManager.findFile(vf)
-                    if (psiFile != null) return psiFile
+                    if (psiFile != null) return@runReadActionSafely psiFile
                 }
             }
-        } catch (_: Exception) {}
 
-        // 4. Search all scanned project virtual files
-        val allVfs = getAllProjectZ80VirtualFiles(project)
-        val psiManager = PsiManager.getInstance(project)
-        for (vf in allVfs) {
-            if (vf.name.equals(fileName, ignoreCase = true) || vf.path.endsWith(cleanPath)) {
-                val psiFile = psiManager.findFile(vf)
-                if (psiFile != null) return psiFile
-            }
+            null
         }
-
-        return null
     }
 
     private fun findNextSignificantTokenOnSameLine(tokens: List<ASTNode>, startIndex: Int): Int {
