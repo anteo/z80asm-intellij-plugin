@@ -17,7 +17,7 @@ repositories {
 
 dependencies {
     intellijPlatform {
-        intellijIdeaCommunity("2024.3.4")
+        intellijIdeaCommunity("2024.2.4")
         testFramework(org.jetbrains.intellij.platform.gradle.TestFrameworkType.Platform)
         pluginVerifier()
     }
@@ -114,10 +114,4 @@ tasks {
     withType<Jar> {
         from("src/main/gen")
     }
-}
-
-tasks.runIde {
-    javaLauncher.set(javaToolchains.launcherFor {
-        languageVersion.set(JavaLanguageVersion.of(21)) // Target JDK version
-    })
 }

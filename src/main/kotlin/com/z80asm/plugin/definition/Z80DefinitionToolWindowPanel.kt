@@ -34,8 +34,6 @@ import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
 import com.z80asm.plugin.Z80FileType
-import com.z80asm.plugin.assembler.Z80AssemblerService
-import com.z80asm.plugin.gutter.Z80HexGutterManager
 import com.z80asm.plugin.navigation.Z80SymbolDefinition
 import com.z80asm.plugin.navigation.Z80SymbolResolver
 import com.z80asm.plugin.navigation.Z80SymbolType
@@ -180,8 +178,6 @@ class Z80DefinitionToolWindowPanel(
         val chosen = FileChooser.chooseFile(descriptor, project, currentVf)
         if (chosen != null) {
             Z80ProjectSettings.getInstance(project).setMainFile(chosen)
-            Z80AssemblerService.getInstance(project).clearCache()
-            Z80HexGutterManager.getInstance(project).refreshAllEditors()
             updateTopFileDisplay()
             // Refresh definition for current caret
             val editor = FileEditorManager.getInstance(project).selectedTextEditor
