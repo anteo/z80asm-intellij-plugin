@@ -189,6 +189,35 @@ class Z80DocumentationTest : BasePlatformTestCase() {
         assertTrue(mDoc!!.contains("Minus / Sign Negative"))
     }
 
+    fun testInstructionEncodingIsDocumented() {
+        val ldDoc = Z80InstructionDocs.getHtmlDocumentation("LD")
+        assertNotNull(ldDoc)
+        assertTrue(ldDoc!!.contains("Encoding"))
+        assertTrue(ldDoc.contains("36 n"))
+        assertTrue(ldDoc.contains("DD 36 d n"))
+
+        val bitDoc = Z80InstructionDocs.getHtmlDocumentation("BIT")
+        assertNotNull(bitDoc)
+        assertTrue(bitDoc!!.contains("DD CB d 46+8*b"))
+    }
+
+    fun testEncodingByteCountMatchesEncoding() {
+        for (mnemonic in Z80InstructionDocs.getAllMnemonics()) {
+            val variants = Z80InstructionDocs.getVariants(mnemonic)
+            assertFalse(mnemonic, variants.isEmpty())
+            for (variant in variants) {
+                val shownBytes = variant.encoding.split(' ').filter { it.isNotBlank() }
+                assertEquals(
+                    "$mnemonic ${variant.syntax}: ${variant.encoding}",
+                    shownBytes.size,
+                    variant.bytes
+                )
+                assertTrue(variant.encoding, variant.bytes in 1..4)
+                assertTrue(mnemonic, Z80InstructionDocs.getHtmlDocumentation(mnemonic)!!.contains(variant.encoding))
+            }
+        }
+    }
+
     fun testUnknownSymbolReturnsNull() {
         myFixture.configureByText("test.z80", "my_custom_lab<caret>el:")
         val element = myFixture.file.findElementAt(myFixture.caretOffset)
