@@ -2,6 +2,8 @@ package com.z80asm.plugin.definition
 
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
+import com.intellij.openapi.application.ModalityState
+import com.intellij.openapi.application.ReadAction
 import com.intellij.openapi.editor.Document
 import com.intellij.openapi.editor.Editor
 import com.intellij.openapi.editor.EditorFactory
@@ -27,6 +29,7 @@ import com.intellij.ui.JBColor
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
 import com.intellij.ui.components.JBScrollPane
+import com.intellij.util.concurrency.AppExecutorUtil
 import com.intellij.util.ui.HTMLEditorKitBuilder
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -40,6 +43,7 @@ import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.FlowLayout
 import java.awt.Font
+import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.BorderFactory
 import javax.swing.BoxLayout
 import javax.swing.JButton
@@ -68,6 +72,8 @@ class Z80DefinitionToolWindowPanel(
     private var currentSymbolName: String? = null
     private var currentDefinition: Z80SymbolDefinition? = null
     private var isDisposed: Boolean = false
+    private val caretRequestCounter = AtomicInteger(0)
+    private val topFileRequestCounter = AtomicInteger(0)
 
     init {
         if (parentDisposable != null) {
@@ -136,15 +142,29 @@ class Z80DefinitionToolWindowPanel(
     }
 
     fun updateTopFileDisplay() {
-        val settings = Z80ProjectSettings.getInstance(project)
-        val configured = settings.getMainVirtualFile()
+        if (isDisposed || project.isDisposed) return
+        val activeFile = getActivePsiFile()
+        val requestId = topFileRequestCounter.incrementAndGet()
+        ReadAction.nonBlocking<String> { computeTopFileName(activeFile) }
+            .inSmartMode(project)
+            .expireWith(this)
+            .coalesceBy(this, TOP_FILE_COALESCE_KEY)
+            .finishOnUiThread(ModalityState.defaultModalityState()) { text ->
+                if (isDisposed || project.isDisposed) return@finishOnUiThread
+                if (requestId != topFileRequestCounter.get()) return@finishOnUiThread
+                topFileButton.text = text
+            }
+            .submit(AppExecutorUtil.getAppExecutorService())
+    }
+
+    private fun computeTopFileName(activeFile: PsiFile?): String {
+        val file = if (activeFile != null && activeFile.isValid) activeFile else null
+        val configured = Z80ProjectSettings.getInstance(project).getMainVirtualFile()
         if (configured != null) {
-            topFileButton.text = "Top: ${configured.name}"
-        } else {
-            val autoTop = Z80SymbolResolver.findTopFile(project, getActivePsiFile())
-            val name = autoTop?.name ?: "None"
-            topFileButton.text = "Top: Auto ($name)"
+            return "Top: ${configured.name}"
         }
+        val autoTop = Z80SymbolResolver.findTopFile(project, file)
+        return "Top: Auto (${autoTop?.name ?: "None"})"
     }
 
     private fun chooseTopFile() {
@@ -216,22 +236,38 @@ class Z80DefinitionToolWindowPanel(
 
     fun showDefinition(symbolName: String, file: PsiFile? = null) {
         val activeFile = file ?: getActivePsiFile()
+        val requestId = caretRequestCounter.incrementAndGet()
+        val targetFile = activeFile?.takeIf { it.isValid }
 
-        // 1. Direct file reference check
-        val fileRef = Z80SymbolResolver.findFileReference(project, activeFile, symbolName)
-        if (fileRef != null) {
-            showDefinition(fileRef, fileRef.name, Z80SymbolType.FILE)
-            return
-        }
+        ReadAction.nonBlocking<Z80SymbolDefinition?> {
+            // 1. Direct file reference check
+            val fileRef = Z80SymbolResolver.findFileReference(project, targetFile, symbolName)
+            if (fileRef != null) {
+                return@nonBlocking Z80SymbolDefinition(
+                    name = fileRef.name,
+                    type = Z80SymbolType.FILE,
+                    element = fileRef,
+                    offset = 0,
+                    description = "File '${fileRef.name}'"
+                )
+            }
 
-        // 2. Symbol definitions search (including cross-module include hierarchy)
-        val defs = Z80SymbolResolver.findSymbolDefinitions(project, activeFile, symbolName)
-        if (defs.isNotEmpty()) {
-            val def = defs.first()
-            showDefinition(def.element, def.name, def.type, def)
-        } else {
-            showPlaceholder("No definition found for symbol <b>${escapeHtml(symbolName)}</b>.")
+            // 2. Symbol definitions search (including cross-module include hierarchy)
+            Z80SymbolResolver.findSymbolDefinitions(project, targetFile, symbolName).firstOrNull()
         }
+            .inSmartMode(project)
+            .expireWith(this)
+            .coalesceBy(this, CARET_COALESCE_KEY)
+            .finishOnUiThread(ModalityState.defaultModalityState()) { definition ->
+                if (isDisposed || project.isDisposed) return@finishOnUiThread
+                if (requestId != caretRequestCounter.get()) return@finishOnUiThread
+                if (definition != null) {
+                    showDefinition(definition.element, definition.name, definition.type, definition)
+                } else {
+                    showPlaceholder("No definition found for symbol <b>${escapeHtml(symbolName)}</b>.")
+                }
+            }
+            .submit(AppExecutorUtil.getAppExecutorService())
     }
 
     fun showDefinition(
@@ -367,20 +403,44 @@ class Z80DefinitionToolWindowPanel(
     }
 
     private fun checkCaretAndShowDefinition(editor: Editor, offset: Int) {
+        if (isDisposed || project.isDisposed) return
         val document = editor.document
         val text = document.text
         if (text.isEmpty() || offset < 0 || offset > text.length) return
 
-        val psiFile = getPsiFile(editor) ?: return
+        PsiDocumentManager.getInstance(project).commitDocument(document)
+        val psiFile = getPsiFile(editor)?.takeIf { it.isValid } ?: return
+        val requestId = caretRequestCounter.incrementAndGet()
+
+        ReadAction.nonBlocking<Z80SymbolDefinition?> { resolveCaretDefinition(psiFile, text, offset) }
+            .inSmartMode(project)
+            .expireWith(this)
+            .coalesceBy(this, CARET_COALESCE_KEY)
+            .finishOnUiThread(ModalityState.defaultModalityState()) { definition ->
+                if (isDisposed || project.isDisposed) return@finishOnUiThread
+                if (requestId != caretRequestCounter.get()) return@finishOnUiThread
+                if (definition == null) return@finishOnUiThread
+                if (definition.name.equals(currentSymbolName, ignoreCase = true) && currentEditor != null) {
+                    return@finishOnUiThread
+                }
+                showDefinition(definition.element, definition.name, definition.type, definition)
+            }
+            .submit(AppExecutorUtil.getAppExecutorService())
+    }
+
+    private fun resolveCaretDefinition(psiFile: PsiFile, text: String, offset: Int): Z80SymbolDefinition? {
+        if (!psiFile.isValid) return null
 
         // 1. Check if caret is on an include directive line or file reference
         val includeTarget = Z80SymbolResolver.findIncludeAtOffset(psiFile, offset)
         if (includeTarget != null) {
-            val fileName = includeTarget.name
-            if (!fileName.equals(currentSymbolName, ignoreCase = true) || currentEditor == null) {
-                showDefinition(includeTarget, fileName, Z80SymbolType.FILE)
-            }
-            return
+            return Z80SymbolDefinition(
+                name = includeTarget.name,
+                type = Z80SymbolType.FILE,
+                element = includeTarget,
+                offset = 0,
+                description = "File '${includeTarget.name}'"
+            )
         }
 
         val elementAtOffset = psiFile.findElementAt(offset.coerceIn(0, (text.length - 1).coerceAtLeast(0)))
@@ -390,26 +450,21 @@ class Z80DefinitionToolWindowPanel(
             if (cleanPath.isNotEmpty() && (cleanPath.endsWith(".z80") || cleanPath.endsWith(".asm") || cleanPath.endsWith(".asm80") || cleanPath.endsWith(".inc") || cleanPath.contains("."))) {
                 val targetFile = Z80SymbolResolver.findFileReference(project, psiFile, cleanPath)
                 if (targetFile != null) {
-                    val fileName = targetFile.name
-                    if (!fileName.equals(currentSymbolName, ignoreCase = true) || currentEditor == null) {
-                        showDefinition(targetFile, fileName, Z80SymbolType.FILE)
-                    }
-                    return
+                    return Z80SymbolDefinition(
+                        name = targetFile.name,
+                        type = Z80SymbolType.FILE,
+                        element = targetFile,
+                        offset = 0,
+                        description = "File '${targetFile.name}'"
+                    )
                 }
             }
         }
 
         // 2. Extract symbol at caret
-        val symbolName = extractSymbolAtOffset(text, offset) ?: return
-        if (symbolName.equals(currentSymbolName, ignoreCase = true) && currentEditor != null) {
-            return
-        }
+        val symbolName = extractSymbolAtOffset(text, offset) ?: return null
 
-        val definitions = Z80SymbolResolver.findSymbolDefinitions(project, psiFile, symbolName)
-        if (definitions.isNotEmpty()) {
-            val def = definitions.first()
-            showDefinition(def.element, def.name, def.type, def)
-        }
+        return Z80SymbolResolver.findSymbolDefinitions(project, psiFile, symbolName).firstOrNull()
     }
 
     private fun getPsiFile(editor: Editor): PsiFile? {
@@ -486,5 +541,10 @@ class Z80DefinitionToolWindowPanel(
             .replace(">", "&gt;")
             .replace("\"", "&quot;")
             .replace("'", "&#39;")
+    }
+
+    companion object {
+        private val CARET_COALESCE_KEY = Any()
+        private val TOP_FILE_COALESCE_KEY = Any()
     }
 }

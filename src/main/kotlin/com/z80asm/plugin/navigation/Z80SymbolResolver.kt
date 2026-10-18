@@ -3,6 +3,11 @@ package com.z80asm.plugin.navigation
 import com.intellij.lang.ASTNode
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.roots.ProjectRootManager
+import com.intellij.openapi.util.Key
+import com.intellij.psi.util.PsiModificationTracker
+import com.intellij.psi.util.CachedValue
+import com.intellij.psi.util.CachedValueProvider
+import com.intellij.psi.util.CachedValuesManager
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
@@ -516,7 +521,23 @@ object Z80SymbolResolver {
         return orderedList
     }
 
+    private val PROJECT_Z80_FILES_KEY = Key.create<CachedValue<List<VirtualFile>>>("z80asm.project.z80.files")
+
     fun getAllProjectZ80VirtualFiles(project: Project): List<VirtualFile> {
+        return CachedValuesManager.getManager(project).getCachedValue(
+            project,
+            PROJECT_Z80_FILES_KEY,
+            {
+                CachedValueProvider.Result.create(
+                    computeAllProjectZ80VirtualFiles(project),
+                    PsiModificationTracker.MODIFICATION_COUNT
+                )
+            },
+            false
+        )
+    }
+
+    private fun computeAllProjectZ80VirtualFiles(project: Project): List<VirtualFile> {
         val result = mutableListOf<VirtualFile>()
         val seen = mutableSetOf<String>()
 
