@@ -77,6 +77,31 @@ class Z80SimpleLexerTest {
     }
 
     @Test
+    fun testZeroXHexFormats() {
+        val text = "0x1234 0X1234 0xff 0x0 0xABCDEF"
+        val tokens = lex(text).filter { it.first != Z80Tokens.WHITESPACE.toString() }
+        assertEquals(5, tokens.size)
+        tokens.forEach { (type, text) ->
+            assertEquals(Z80Tokens.NUMBER.toString(), type)
+            assertTrue(text.startsWith("0x") || text.startsWith("0X"))
+        }
+    }
+
+    @Test
+    fun testZeroXHexAtEndOfInput() {
+        val text = "ld a, 0x1234"
+        val tokens = lex(text).filter { it.first != Z80Tokens.WHITESPACE.toString() }
+        assertEquals(Pair(Z80Tokens.INSTRUCTION.toString(), "ld"), tokens[0])
+        assertEquals(Pair(Z80Tokens.REGISTER.toString(), "a"), tokens[1])
+        assertEquals(Pair(Z80Tokens.DELIMITER.toString(), ","), tokens[2])
+        assertEquals(Pair(Z80Tokens.NUMBER.toString(), "0x1234"), tokens[3])
+    }
+
+    private fun assertTrue(condition: Boolean) {
+        if (!condition) throw AssertionError("Expected true")
+    }
+
+    @Test
     fun testDotDirective() {
         val text = ".org $8000"
         val tokens = lex(text).filter { it.first != Z80Tokens.WHITESPACE.toString() }

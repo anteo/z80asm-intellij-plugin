@@ -74,7 +74,11 @@ Z80Register = A | B | C | D | E | H | L | F |
     \" ([^\n\\\"]* | \\. )* \"   { return TokenType(6); }
     \' ([^\n\\\']* | \\. )* \'   { return TokenType(7); }
     "$" {HexDigit}+              { return TokenType(5); }
+    "0x" {HexDigit}+             { return TokenType(5); }
+    "0X" {HexDigit}+             { return TokenType(5); }
     "%" {Digit}+                 { return TokenType(5); }
+    "0b" {Digit}+                { return TokenType(5); }
+    "0B" {Digit}+                { return TokenType(5); }
     {Digit}+                     { return TokenType(5); }
     {Letter} ({Letter}|{Digit})* ":" { return TokenType(4); }
     "." ({Letter}+)              { return TokenType(8); }
