@@ -426,4 +426,31 @@ class Z80NavigationTest : BasePlatformTestCase() {
             executor.shutdownNow()
         }
     }
+
+    fun testFindIncludeAtOffsetLeadingNewlineAndBoundaries() {
+        val incFile = myFixture.addFileToProject("header.inc", "CONST equ 1\n")
+
+        // File starting with a newline
+        val fileWithLeadingNewline = myFixture.addFileToProject(
+            "leading_newline.z80",
+            "\n\ninclude \"header.inc\"\nstart:\n    nop\n"
+        )
+
+        // Offset 0 on file starting with newline (previously threw StringIndexOutOfBoundsException)
+        val resultAtZero = Z80SymbolResolver.findIncludeAtOffset(fileWithLeadingNewline, 0)
+        assertNull(resultAtZero)
+
+        // Offset at include directive line
+        val includeOffset = fileWithLeadingNewline.text.indexOf("include \"header.inc\"")
+        val resultAtInclude = Z80SymbolResolver.findIncludeAtOffset(fileWithLeadingNewline, includeOffset)
+        assertNotNull(resultAtInclude)
+        assertEquals("header.inc", resultAtInclude?.name)
+
+        // Offset at various boundary positions
+        val textLength = fileWithLeadingNewline.text.length
+        for (offset in 0..textLength) {
+            // Must not throw StringIndexOutOfBoundsException for any offset
+            Z80SymbolResolver.findIncludeAtOffset(fileWithLeadingNewline, offset)
+        }
+    }
 }

@@ -364,14 +364,16 @@ object Z80SymbolResolver {
         }
 
         // 2. Check the line containing the offset for an include directive
-        val lineStart = text.lastIndexOf('\n', (offset - 1).coerceAtLeast(0)) + 1
+        val lineStart = if (offset > 0) text.lastIndexOf('\n', offset - 1) + 1 else 0
         val lineEnd = text.indexOf('\n', offset).let { if (it == -1) text.length else it }
-        val lineText = text.substring(lineStart, lineEnd)
+        if (lineStart in 0..lineEnd && lineEnd <= text.length) {
+            val lineText = text.substring(lineStart, lineEnd)
 
-        val matcher = INCLUDE_PATTERN.matcher(lineText)
-        if (matcher.find()) {
-            val path = matcher.group(1).trim('\"', '\'', '<', '>', ' ', '\t')
-            return findFileReference(file.project, file, path)
+            val matcher = INCLUDE_PATTERN.matcher(lineText)
+            if (matcher.find()) {
+                val path = matcher.group(1).trim('\"', '\'', '<', '>', ' ', '\t')
+                return findFileReference(file.project, file, path)
+            }
         }
 
         return null
