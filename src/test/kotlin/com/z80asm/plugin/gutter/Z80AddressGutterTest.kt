@@ -20,14 +20,15 @@ class Z80AddressGutterTest : BasePlatformTestCase() {
         assertFalse(icon1 == iconDiff)
 
         assertTrue("Icon width should be positive", icon1.iconWidth > 0)
-        assertTrue("Icon height should be positive", icon1.iconHeight > 0)
+        assertTrue("Icon height should be at least 16 for readability", icon1.iconHeight >= 16)
 
         // Verify painting executes without exception in Graphics2D
-        val image = BufferedImage(50, 20, BufferedImage.TYPE_INT_ARGB)
+        val image = BufferedImage(60, 24, BufferedImage.TYPE_INT_ARGB)
         val g2 = image.createGraphics()
         try {
             icon1.paintIcon(null, g2, 0, 0)
             iconStale.paintIcon(null, g2, 0, 0)
+            iconDiff.paintIcon(null, g2, 0, 0)
         } finally {
             g2.dispose()
         }

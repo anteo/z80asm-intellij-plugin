@@ -1,7 +1,7 @@
 package com.z80asm.plugin.gutter
 
-import com.intellij.openapi.editor.colors.EditorColors
 import com.intellij.openapi.editor.colors.EditorColorsManager
+import com.intellij.openapi.editor.colors.EditorFontType
 import com.intellij.ui.JBColor
 import com.intellij.util.ui.JBUI
 import com.intellij.util.ui.UIUtil
@@ -18,11 +18,13 @@ class HexAddressIcon(
     override fun getIconWidth(): Int {
         val font = getFont()
         val metrics = getFontMetrics(font)
-        return metrics.stringWidth(text) + JBUI.scale(6)
+        return metrics.stringWidth(text) + JBUI.scale(8)
     }
 
     override fun getIconHeight(): Int {
-        return JBUI.scale(13)
+        val font = getFont()
+        val metrics = getFontMetrics(font)
+        return maxOf(JBUI.scale(16), metrics.height + JBUI.scale(2))
     }
 
     override fun paintIcon(c: Component?, g: Graphics, x: Int, y: Int) {
@@ -30,6 +32,7 @@ class HexAddressIcon(
         try {
             g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
             g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+            g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
 
             val width = iconWidth
             val height = iconHeight
@@ -37,22 +40,11 @@ class HexAddressIcon(
             g2.font = font
             val metrics = g2.fontMetrics
 
-            val isDark = UIUtil.isUnderDarcula()
+            // Subtle badge background & border with strong readability in both light and dark themes
+            val badgeBg = JBColor(Color(0xEE, 0xF1, 0xF6), Color(0x2B, 0x30, 0x3A))
+            val borderCol = JBColor(Color(0xC8, 0xD0, 0xDC), Color(0x48, 0x50, 0x5E))
 
-            // Subtle badge background & border
-            val badgeBg = if (isDark) {
-                JBColor(Color(42, 45, 48), Color(42, 45, 48))
-            } else {
-                JBColor(Color(238, 240, 244), Color(238, 240, 244))
-            }
-
-            val borderCol = if (isDark) {
-                JBColor(Color(68, 72, 80), Color(68, 72, 80))
-            } else {
-                JBColor(Color(200, 205, 215), Color(200, 205, 215))
-            }
-
-            val round = JBUI.scale(3).toFloat()
+            val round = JBUI.scale(4).toFloat()
             val rect = RoundRectangle2D.Float(
                 x.toFloat(),
                 y.toFloat(),
@@ -66,18 +58,16 @@ class HexAddressIcon(
             g2.color = borderCol
             g2.draw(rect)
 
-            // Text rendering
-            val scheme = EditorColorsManager.getInstance().globalScheme
+            // High-contrast, clear text rendering
             val textCol = if (isStale) {
-                JBColor.GRAY
+                JBColor(Color(0x8C, 0x68, 0x10), Color(0xDE, 0xA8, 0x52))
             } else {
-                scheme.getColor(EditorColors.LINE_NUMBERS_COLOR)
-                    ?: if (isDark) JBColor(Color(0x9E, 0xA8, 0xB6), Color(0x9E, 0xA8, 0xB6))
-                    else JBColor(Color(0x4E, 0x55, 0x62), Color(0x4E, 0x55, 0x62))
+                JBColor(Color(0x18, 0x1E, 0x28), Color(0xEB, 0xF0, 0xF8))
             }
             g2.color = textCol
 
-            val textX = x + JBUI.scale(3)
+            val textWidth = metrics.stringWidth(text)
+            val textX = x + (width - textWidth) / 2
             val textY = y + ((height - metrics.height) / 2) + metrics.ascent
             g2.drawString(text, textX, textY)
         } finally {
@@ -86,12 +76,21 @@ class HexAddressIcon(
     }
 
     private fun getFont(): Font {
-        val baseSize = JBUI.scale(9f)
-        return Font(Font.MONOSPACED, Font.BOLD, baseSize.toInt().coerceAtLeast(8))
+        val scheme = EditorColorsManager.getInstance().globalScheme
+        val editorFontSize = scheme.editorFontSize
+        val targetSize = maxOf(11f, editorFontSize - 1f)
+        val baseFont = scheme.getFont(EditorFontType.BOLD) ?: Font(Font.MONOSPACED, Font.BOLD, targetSize.toInt())
+        return baseFont.deriveFont(Font.BOLD, targetSize)
     }
 
     private fun getFontMetrics(font: Font): FontMetrics {
-        return Toolkit.getDefaultToolkit().getFontMetrics(font)
+        val dummyImg = BufferedImage(1, 1, BufferedImage.TYPE_INT_ARGB)
+        val g = dummyImg.createGraphics()
+        try {
+            return g.getFontMetrics(font)
+        } finally {
+            g.dispose()
+        }
     }
 
     override fun equals(other: Any?): Boolean {
