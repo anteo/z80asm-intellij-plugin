@@ -1,6 +1,5 @@
 package com.z80asm.plugin.settings
 
-import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
@@ -11,6 +10,7 @@ import com.intellij.ui.components.JBLabel
 import com.intellij.util.ui.FormBuilder
 import com.intellij.util.ui.JBUI
 import com.z80asm.plugin.documentation.Z80PlatformDocsRegistry
+import com.z80asm.plugin.util.Z80PlatformCompat
 import java.awt.BorderLayout
 import javax.swing.DefaultComboBoxModel
 import javax.swing.JComponent
@@ -35,7 +35,7 @@ class Z80SettingsConfigurable(private val project: Project) : SearchableConfigur
         val field = TextFieldWithBrowseButton()
         field.addBrowseFolderListener(
             TextBrowseFolderListener(
-                FileChooserDescriptorFactory.createSingleFileDescriptor()
+                Z80PlatformCompat.singleFileDescriptor()
                     .withTitle("Select Main / Top Z80 Assembly File")
                     .withDescription("Choose the root assembly file that imports all other modules and serves as the project entry point.")
                     .withFileFilter { file ->
@@ -50,7 +50,7 @@ class Z80SettingsConfigurable(private val project: Project) : SearchableConfigur
         val z80asmField = TextFieldWithBrowseButton()
         z80asmField.addBrowseFolderListener(
             TextBrowseFolderListener(
-                FileChooserDescriptorFactory.createSingleFileDescriptor()
+                Z80PlatformCompat.singleFileDescriptor()
                     .withTitle("Select z80asm Executable")
                     .withDescription("Choose the path to the z80asm executable on your system (defaults to 'z80asm' from PATH)."),
                 project
@@ -137,7 +137,7 @@ class Z80SettingsConfigurable(private val project: Project) : SearchableConfigur
         cacheService.scheduleRefresh(0, forceRestartDaemon = true)
 
         if (gutterChanged) {
-            com.intellij.codeInsight.daemon.DaemonCodeAnalyzer.getInstance(project).restart()
+            Z80PlatformCompat.restartDaemon(project, "Z80 gutter settings changed")
         }
     }
 

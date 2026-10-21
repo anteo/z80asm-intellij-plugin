@@ -1,6 +1,5 @@
 package com.z80asm.plugin.assembler
 
-import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer
 import com.intellij.openapi.Disposable
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.components.Service
@@ -25,6 +24,7 @@ import com.intellij.psi.PsiFile
 import com.intellij.util.concurrency.AppExecutorUtil
 import com.z80asm.plugin.navigation.Z80SymbolResolver
 import com.z80asm.plugin.settings.Z80ProjectSettings
+import com.z80asm.plugin.util.Z80PlatformCompat
 import java.io.File
 import java.nio.file.Files
 import java.util.concurrent.ScheduledFuture
@@ -287,7 +287,7 @@ class Z80AddressCacheService(private val project: Project) : Disposable {
     private fun restartDaemon() {
         ApplicationManager.getApplication().invokeLater {
             if (!project.isDisposed) {
-                DaemonCodeAnalyzer.getInstance(project).restart()
+                Z80PlatformCompat.restartDaemon(project, "Z80 assembly results refreshed")
             }
         }
     }

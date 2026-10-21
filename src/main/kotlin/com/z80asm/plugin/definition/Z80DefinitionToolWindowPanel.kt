@@ -11,7 +11,6 @@ import com.intellij.openapi.editor.ScrollType
 import com.intellij.openapi.editor.event.CaretEvent
 import com.intellij.openapi.editor.event.CaretListener
 import com.intellij.openapi.fileChooser.FileChooser
-import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.fileEditor.FileDocumentManager
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent
@@ -39,6 +38,7 @@ import com.z80asm.plugin.navigation.Z80SymbolResolver
 import com.z80asm.plugin.navigation.Z80SymbolType
 import com.z80asm.plugin.settings.Z80ProjectSettings
 import com.z80asm.plugin.ui.WrapLayout
+import com.z80asm.plugin.util.Z80PlatformCompat
 import java.awt.BorderLayout
 import java.awt.Color
 import java.awt.FlowLayout
@@ -169,7 +169,7 @@ class Z80DefinitionToolWindowPanel(
     }
 
     private fun chooseTopFile() {
-        val descriptor = FileChooserDescriptorFactory.createSingleFileDescriptor().withFileFilter { file ->
+        val descriptor = Z80PlatformCompat.singleFileDescriptor().withFileFilter { file ->
             Z80SymbolResolver.isZ80VirtualFile(file)
         }
         descriptor.title = "Select Main / Top Z80 Assembly File"
