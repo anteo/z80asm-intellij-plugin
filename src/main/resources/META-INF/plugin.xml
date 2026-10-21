@@ -71,12 +71,14 @@
     <!-- Z80 Documentation Tool Window -->
     <toolWindow id="Z80 Documentation"
                 anchor="right"
+                icon="/icons/toolwindow-documentation.svg"
                 factoryClass="com.z80asm.plugin.documentation.Z80DocumentationToolWindowFactory"
                 canCloseContent="false"/>
 
     <!-- Z80 Definition Tool Window -->
     <toolWindow id="Z80 Definition"
                 anchor="right"
+                icon="/icons/toolwindow-definition.svg"
                 factoryClass="com.z80asm.plugin.definition.Z80DefinitionToolWindowFactory"
                 canCloseContent="false"/>
 
