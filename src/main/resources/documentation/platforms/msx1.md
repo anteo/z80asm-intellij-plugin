@@ -11,6 +11,9 @@ categories:
       - msx1/vdp-r1.md
       - msx1/vdp-r2-r7.md
       - msx1/vdp-modes.md
+      - msx1/vdp-initialization.md
+      - msx1/vdp-status-register.md
+      - msx1/vdp-sprites.md
   - name: PSG (AY-3-8910)
     topics:
       - msx1/psg-overview.md

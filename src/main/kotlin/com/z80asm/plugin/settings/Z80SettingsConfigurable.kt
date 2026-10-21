@@ -4,6 +4,7 @@ import com.intellij.openapi.fileChooser.FileChooserDescriptorFactory
 import com.intellij.openapi.options.SearchableConfigurable
 import com.intellij.openapi.project.Project
 import com.intellij.openapi.ui.ComboBox
+import com.intellij.openapi.ui.TextBrowseFolderListener
 import com.intellij.openapi.ui.TextFieldWithBrowseButton
 import com.intellij.ui.components.JBCheckBox
 import com.intellij.ui.components.JBLabel
@@ -33,22 +34,27 @@ class Z80SettingsConfigurable(private val project: Project) : SearchableConfigur
     override fun createComponent(): JComponent {
         val field = TextFieldWithBrowseButton()
         field.addBrowseFolderListener(
-            "Select Main / Top Z80 Assembly File",
-            "Choose the root assembly file that imports all other modules and serves as the project entry point.",
-            project,
-            FileChooserDescriptorFactory.createSingleFileDescriptor().withFileFilter { file ->
-                val ext = file.extension?.lowercase()
-                ext == "z80" || ext == "asm" || ext == "asm80" || ext == "inc" || ext == "mac" || ext == "s"
-            }
+            TextBrowseFolderListener(
+                FileChooserDescriptorFactory.createSingleFileDescriptor()
+                    .withTitle("Select Main / Top Z80 Assembly File")
+                    .withDescription("Choose the root assembly file that imports all other modules and serves as the project entry point.")
+                    .withFileFilter { file ->
+                        val ext = file.extension?.lowercase()
+                        ext == "z80" || ext == "asm" || ext == "asm80" || ext == "inc" || ext == "mac" || ext == "s"
+                    },
+                project
+            )
         )
         mainFileField = field
 
         val z80asmField = TextFieldWithBrowseButton()
         z80asmField.addBrowseFolderListener(
-            "Select z80asm Executable",
-            "Choose the path to the z80asm executable on your system (defaults to 'z80asm' from PATH).",
-            project,
-            FileChooserDescriptorFactory.createSingleFileDescriptor()
+            TextBrowseFolderListener(
+                FileChooserDescriptorFactory.createSingleFileDescriptor()
+                    .withTitle("Select z80asm Executable")
+                    .withDescription("Choose the path to the z80asm executable on your system (defaults to 'z80asm' from PATH)."),
+                project
+            )
         )
         z80asmPathField = z80asmField
 

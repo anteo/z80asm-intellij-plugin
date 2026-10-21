@@ -3,6 +3,7 @@ package com.z80asm.plugin
 import com.intellij.openapi.editor.colors.TextAttributesKey
 import com.intellij.openapi.fileTypes.SyntaxHighlighter
 import com.intellij.openapi.options.colors.AttributesDescriptor
+import com.intellij.openapi.util.IconLoader
 import com.intellij.openapi.options.colors.ColorDescriptor
 import com.intellij.openapi.options.colors.ColorSettingsPage
 import org.jetbrains.annotations.Nls
@@ -31,7 +32,7 @@ object Z80ColorSettingsPage : ColorSettingsPage {
     @Nls
     override fun getDisplayName(): String = "Z80 Assembly"
 
-    override fun getIcon(): Icon? = null
+    override fun getIcon(): Icon = IconLoader.getIcon("/icons/z80.svg", Z80ColorSettingsPage::class.java)
 
     @NotNull
     override fun getHighlighter(): SyntaxHighlighter = Z80SyntaxHighlighter

@@ -14,9 +14,16 @@ Controls primary display settings. Mirrored at system variable `RG1SAV ($F3E0)`.
 </table>
 
 - **4/16K (Bit 7):** 1 = 16KB VRAM selection (standard for MSX); 0 = 4KB VRAM.
-- **BL (Bit 6):** Blank screen. 1 = Display active; 0 = Screen blanked (border color only).
-- **GINT (Bit 5):** Frame interrupt (VBlank IRQ) enable. 1 = Generate vertical retrace interrupt (50Hz PAL / 60Hz NTSC); 0 = Disable.
+- **BL (Bit 6):** Blank screen. 1 = Display active; 0 = Screen blanked (border color only). Blanking hides the sprite and pattern planes but the backdrop color still shows through, and no VRAM table is destroyed.
+- **GINT (Bit 5):** Frame interrupt (VBlank IRQ) enable. 1 = Generate vertical retrace interrupt (50Hz PAL / 60Hz NTSC); 0 = Disable. The interrupt fires at the end of the last active raster line, just before vertical retrace - the ideal moment to update VRAM for the next frame.
 - **M1 (Bit 4):** Screen mode bit 1. Set to 1 for **Screen 0 (Text 40x24)**.
 - **M2 (Bit 3):** Screen mode bit 2. Set to 1 for **Screen 3 (Multicolor 64x48)**.
+- **(Bit 2):** Reserved. Must be written as 0.
 - **SIZE (Bit 1):** Sprite size. 1 = 16x16 pixel sprites (32 bytes per sprite); 0 = 8x8 pixel sprites (8 bytes per sprite).
-- **MAG (Bit 0):** Sprite magnification. 1 = 2x zoomed sprites (each pixel displayed as 2x2); 0 = Normal size.
+- **MAG (Bit 0):** Sprite magnification. 1 = 2x zoomed sprites (each pixel displayed as 2x2, so 8x8 becomes 16x16 and 16x16 becomes 32x32); 0 = Normal size.
+
+### Interrupt Handling
+
+The VBlank interrupt is level triggered: the INT line goes low and stays low until the **status register is read**. Read port `$99` exactly once per frame, otherwise no further interrupt is delivered. See *VDP Status Register*.
+
+Conveniently, writing any value to Register 1 also clears the pending interrupt flag, which is a quick way to suppress a stray interrupt.
