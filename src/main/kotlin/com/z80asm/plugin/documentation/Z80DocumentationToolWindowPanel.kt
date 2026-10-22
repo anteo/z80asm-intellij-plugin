@@ -532,17 +532,17 @@ class Z80DocumentationToolWindowPanel(
                     width: 100%;
                     margin-top: 6px;
                     margin-bottom: 8px;
-                    border: 1px solid $borderColor;
+                    border-collapse: collapse;
+                }
+                tr {
+                    border-bottom: 1px solid $borderColor;
                 }
                 th {
-                    background-color: $tableHeaderBg;
-                    border: 1px solid $borderColor;
                     padding: 4px 6px;
                     font-weight: bold;
                     text-align: left;
                 }
                 td {
-                    border: 1px solid $borderColor;
                     padding: 4px 6px;
                 }
                 .definition {

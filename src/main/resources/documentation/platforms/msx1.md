@@ -7,9 +7,7 @@ categories:
   - name: VDP (TMS9918A)
     topics:
       - msx1/vdp-overview.md
-      - msx1/vdp-r0.md
-      - msx1/vdp-r1.md
-      - msx1/vdp-r2-r7.md
+      - msx1/vdp-registers.md
       - msx1/vdp-modes.md
       - msx1/vdp-initialization.md
       - msx1/vdp-status-register.md
@@ -17,7 +15,6 @@ categories:
   - name: PSG (AY-3-8910)
     topics:
       - msx1/psg-overview.md
-      - msx1/psg-mixer.md
   - name: BIOS Routines
     topics:
       - msx1/bios-chput.md
