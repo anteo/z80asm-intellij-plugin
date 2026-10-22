@@ -4,6 +4,8 @@ All notable changes to the Z80 Assembler plugin will be documented in this file.
 
 ## [Unreleased]
 
+- Update documentation - 2024-10-22
+
 ## [1.3.0] - 2024-10-21
 
 ### Added

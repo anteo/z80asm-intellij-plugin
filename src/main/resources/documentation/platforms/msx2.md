@@ -7,7 +7,6 @@ categories:
   - name: V9938 Video Display Processor
     topics:
       - msx2/vdp-overview.md
-      - msx2/vdp-commands.md
   - name: Sub-ROM & Extended BIOS
     topics:
       - msx2/subrom-bios.md
