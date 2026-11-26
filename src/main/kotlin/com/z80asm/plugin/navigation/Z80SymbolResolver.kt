@@ -97,7 +97,7 @@ object Z80SymbolResolver {
 
         if (currentFile != null && sourceSymbols(currentFile).imports(cleanName)) {
             return@runReadActionSafely findPublicDefinitions(project, cleanName)
-                .ifEmpty { findExxDefinitions(project, listOf(cleanName)) }
+                .ifEmpty { findImportedExxDefinitions(project, cleanName) }
         }
 
         if ('/' in cleanName || cleanName.substringAfterLast('.', "").lowercase() in SOURCE_EXTENSIONS) {
@@ -138,15 +138,21 @@ object Z80SymbolResolver {
             if (source.isLocalReference(name, offset)) return emptyList()
             source.referenceName(name, offset) ?: return emptyList()
         }
-        source.globalDefinitions(lookup).takeIf { it.isNotEmpty() }?.let { globals ->
-            return globals.map { toDefinition(file, it, it.name) }
-        }
-        if (source.imports(lookup)) {
+        val external = source.imports(lookup)
+        source.globalDefinitions(lookup)
+            .filterNot { external && it.type == Z80SymbolType.MODULE }
+            .takeIf { it.isNotEmpty() }?.let { globals ->
+                return globals.map { toDefinition(file, it, it.name) }
+            }
+        if (external) {
             findPublicDefinitions(project, lookup).takeIf { it.isNotEmpty() }?.let { return it }
         } else if (offset != null && lookup != name) {
             findExxDefinitions(project, listOf(lookup)).takeIf { it.isNotEmpty() }?.let { return it }
         }
-        return findSymbolDefinitions(project, null, lookup)
+        val definitions = findSymbolDefinitions(project, null, lookup)
+        if (!external || definitions.none { it.type == Z80SymbolType.MODULE }) return definitions
+        return definitions.filterNot { it.type == Z80SymbolType.MODULE }
+            .ifEmpty { findImportedExxDefinitions(project, lookup) }
     }
 
     private fun findPublicDefinitions(project: Project, name: String): List<Z80SymbolDefinition> {
@@ -154,6 +160,9 @@ object Z80SymbolResolver {
             sourceSymbols(file).exportedDefinitions(name).map { toDefinition(file, it, name) }
         }.distinctBy { it.element.containingFile to it.offset }
     }
+
+    private fun findImportedExxDefinitions(project: Project, name: String): List<Z80SymbolDefinition> =
+        findExxDefinitions(project, listOf(name)).filterNot { it.type == Z80SymbolType.MODULE }
 
     private fun findExxDefinitions(project: Project, names: List<String>): List<Z80SymbolDefinition> {
         for (name in names) {

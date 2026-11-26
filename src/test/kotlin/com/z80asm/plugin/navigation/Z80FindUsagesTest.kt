@@ -7,6 +7,60 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.z80asm.plugin.settings.Z80ProjectSettings
 
 class Z80FindUsagesTest : BasePlatformTestCase() {
+    fun testExternResolvesExportedSymbolsInsteadOfSameNamedModules() {
+        val asm = myFixture.addFileToProject("caller.asm", """
+            EXTERN console_backend, namespace_only
+                call console_backend
+                call namespace_only
+        """.trimIndent())
+        val exx = myFixture.addFileToProject("caller.exx", """
+            extern console_backend()
+            extern namespace_only()
+            asm {
+                MODULE namespace_only
+                ENDMODULE
+            }
+            caller() {
+                console_backend()
+                namespace_only()
+            }
+        """.trimIndent())
+        val baseconf = myFixture.addFileToProject("baseconf/backend.asm", """
+                MODULE console_backend
+            PUBLIC console_backend
+            IFDEF HARDWARE
+            console_backend:
+                ret
+            ELSE
+            defc console_backend = software_backend
+            ENDIF
+                ENDMODULE
+                MODULE namespace_only
+                ENDMODULE
+        """.trimIndent())
+        val tsconf = myFixture.addFileToProject("tsconf/backend.asm", """
+                MODULE console_backend
+            PUBLIC console_backend
+            defc console_backend = software_backend
+                ENDMODULE
+        """.trimIndent())
+        val expected = setOf(
+            baseconf to baseconf.text.indexOf("console_backend:"),
+            baseconf to baseconf.text.indexOf("console_backend ="),
+            tsconf to tsconf.text.indexOf("console_backend =")
+        )
+
+        for (caller in listOf(asm, exx)) {
+            val targets = Z80SymbolResolver.findSymbolDefinitions(
+                project, caller, "console_backend", caller.text.lastIndexOf("console_backend")
+            )
+            assertEquals(expected, targets.map { it.element.containingFile to it.offset }.toSet())
+            assertTrue(Z80SymbolResolver.findDefinitions(
+                project, caller, "namespace_only", caller.text.lastIndexOf("namespace_only")
+            ).isEmpty())
+        }
+    }
+
     fun testExternalLinkageResolvesPublicDefinitionWithoutMainFile() {
         val caller = myFixture.addFileToProject("basic48/wait.asm", """
             |        module caller

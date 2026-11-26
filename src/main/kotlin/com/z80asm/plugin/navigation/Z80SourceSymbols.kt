@@ -151,10 +151,12 @@ internal class Z80SourceSymbols(text: CharSequence) {
     fun macroCallAt(offset: Int): Z80MacroCall? = macroArguments[offset]
 
     fun imports(name: String): Boolean =
-        name in externalNames || (name in globalNames && symbols.none { it.name == name })
+        name in externalNames || (name in globalNames && symbols.none { it.name == name && it.type != Z80SymbolType.MODULE })
 
     fun exportedDefinitions(name: String): List<Z80SourceSymbol> =
-        if (name in publicNames || name in globalNames) symbols.filter { it.name == name } else emptyList()
+        if (name in publicNames || name in globalNames) {
+            symbols.filter { it.name == name && it.type != Z80SymbolType.MODULE }
+        } else emptyList()
 
     fun isLocalLabel(name: String): Boolean =
         name.startsWith('.') || (isLinkerSource && name.startsWith('@'))
