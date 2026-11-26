@@ -1,9 +1,11 @@
 package com.z80asm.plugin.navigation
 
 import com.intellij.psi.PsiFile
+import com.intellij.psi.search.LocalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.z80asm.plugin.exx.ExxSymbols
+import com.z80asm.plugin.exx.ExxTokens
 
 class ExxNavigationTest : BasePlatformTestCase() {
     fun testPrefixedSignaturesNavigateAcrossLanguages() {
@@ -71,5 +73,37 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertTrue(symbols.isProcedure("copy"))
         assertNotNull(symbols.declarationAt(text.indexOf("value →")))
         assertNotNull(symbols.declarationAt(text.indexOf("alias →")))
+    }
+
+    fun testUpdateOperatorsPreserveOperandReferences() {
+        val file = myFixture.addFileToProject("advance.exx", """
+            (CF, BC) advance(cursor → BC, columns → E) clobbers(A, F) {
+                (column, row) → (C, B)
+                if ((A = ++column) < columns) return (CF, cursor)
+                if ((A = column++) < columns) return (CF, cursor)
+                --row
+                A--
+                return (CF, cursor)
+            }
+        """.trimIndent())
+        val text = file.text
+        val column = file.findElementAt(text.indexOf("(column,") + 1)!!
+        val row = file.findElementAt(text.indexOf(", row)") + 2)!!
+        val prefix = text.indexOf("++column")
+        val postfix = text.indexOf("column++")
+        val prefixDecrement = text.indexOf("--row")
+        val register = text.indexOf("A--")
+
+        for (offset in listOf(prefix, postfix + "column".length, prefixDecrement, register + 1)) {
+            val operator = file.findElementAt(offset)!!
+            assertEquals(ExxTokens.UPDATE_OPERATOR, operator.node.elementType)
+            assertEquals(2, operator.textLength)
+        }
+        assertEquals(column, file.findReferenceAt(prefix + 2)?.resolve())
+        assertEquals(column, file.findReferenceAt(postfix)?.resolve())
+        assertEquals(row, file.findReferenceAt(prefixDecrement + 2)?.resolve())
+        assertEquals(ExxTokens.REGISTER, file.findElementAt(register)?.node?.elementType)
+        assertEquals(setOf(prefix + 2, postfix),
+            ReferencesSearch.search(column, LocalSearchScope(file)).findAll().map { it.element.textOffset }.toSet())
     }
 }

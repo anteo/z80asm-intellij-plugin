@@ -39,6 +39,7 @@ internal object ExxTokens {
     val TYPE = token("EXX_TYPE")
     val NUMBER = token("EXX_NUMBER")
     val ARROW = token("EXX_ARROW")
+    val UPDATE_OPERATOR = token("EXX_UPDATE_OPERATOR")
     val PUNCTUATION = token("EXX_PUNCTUATION")
     val ASM_OPEN = token("EXX_ASM_OPEN")
     val ASM_CLOSE = token("EXX_ASM_CLOSE")
