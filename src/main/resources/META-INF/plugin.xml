@@ -13,7 +13,7 @@
     <![CDATA[
       Z80 assembly language support for JetBrains IDEs.<br>
       Provides syntax highlighting, code completion, and integration with the z80asm assembler.<br>
-      Supports file extensions: .z80, .asm, .asm80
+      Supports file extensions: .z80, .asm, .asm80, .exx
     ]]>
   </description>
 
@@ -36,19 +36,30 @@
               fieldName="INSTANCE"
               language="Z80"
               extensions="z80;asm;asm80"/>
+    <fileType name="EXX File"
+              implementationClass="com.z80asm.plugin.exx.ExxFileType"
+              fieldName="INSTANCE"
+              language="EXX"
+              extensions="exx"/>
 
     <!-- Language -->
     <lang.parserDefinition language="Z80"
                            implementationClass="com.z80asm.plugin.Z80ParserDefinition"/>
+    <lang.parserDefinition language="EXX"
+                           implementationClass="com.z80asm.plugin.exx.ExxParserDefinition"/>
 
     <!-- Comments -->
     <lang.commenter language="Z80"
                     implementationClass="com.z80asm.plugin.Z80Commenter"/>
+    <lang.commenter language="EXX"
+                    implementationClass="com.z80asm.plugin.exx.ExxCommenter"/>
     <enterHandlerDelegate implementation="com.z80asm.plugin.Z80CommentEnterHandler"/>
 
     <!-- Syntax Highlighting -->
     <lang.syntaxHighlighterFactory language="Z80"
                                    implementationClass="com.z80asm.plugin.Z80SyntaxHighlighterFactory"/>
+    <lang.syntaxHighlighterFactory language="EXX"
+                                   implementationClass="com.z80asm.plugin.exx.ExxSyntaxHighlighterFactory"/>
 
     <!-- Color Settings -->
     <colorSettingsPage implementation="com.z80asm.plugin.Z80ColorSettingsPage"/>

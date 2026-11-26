@@ -1,0 +1,75 @@
+package com.z80asm.plugin.exx
+
+import com.intellij.extapi.psi.PsiFileBase
+import com.intellij.lang.ASTNode
+import com.intellij.lang.Commenter
+import com.intellij.lang.Language
+import com.intellij.lang.ParserDefinition
+import com.intellij.openapi.fileTypes.LanguageFileType
+import com.intellij.openapi.project.Project
+import com.intellij.psi.FileViewProvider
+import com.intellij.psi.TokenType
+import com.intellij.psi.tree.IElementType
+import com.intellij.psi.tree.IFileElementType
+import com.intellij.psi.tree.ILeafElementType
+import com.intellij.psi.tree.TokenSet
+import com.z80asm.plugin.Z80FileType
+import com.z80asm.plugin.Z80Parser
+import com.z80asm.plugin.psi.Z80ElementImpl
+import com.z80asm.plugin.psi.Z80SymbolPsi
+import com.z80asm.plugin.psi.Z80Tokens
+
+object ExxLanguage : Language("EXX")
+
+object ExxFileType : LanguageFileType(ExxLanguage) {
+    override fun getName() = "EXX File"
+    override fun getDescription() = "EXX source file"
+    override fun getDefaultExtension() = "exx"
+    override fun getIcon() = Z80FileType.icon
+}
+
+internal object ExxTokens {
+    private fun token(name: String) = IElementType(name, ExxLanguage)
+    val NAME: IElementType = object : IElementType("EXX_NAME", ExxLanguage), ILeafElementType {
+        override fun createLeafNode(leafText: CharSequence): ASTNode = Z80SymbolPsi(this, leafText)
+    }
+    val KEYWORD = token("EXX_KEYWORD")
+    val REGISTER = token("EXX_REGISTER")
+    val FLAG = token("EXX_FLAG")
+    val TYPE = token("EXX_TYPE")
+    val NUMBER = token("EXX_NUMBER")
+    val ARROW = token("EXX_ARROW")
+    val PUNCTUATION = token("EXX_PUNCTUATION")
+    val ASM_OPEN = token("EXX_ASM_OPEN")
+    val ASM_CLOSE = token("EXX_ASM_CLOSE")
+    val LINE_COMMENT = token("EXX_LINE_COMMENT")
+    val BLOCK_COMMENT = token("EXX_BLOCK_COMMENT")
+    val COMMENTS = TokenSet.create(LINE_COMMENT, BLOCK_COMMENT, Z80Tokens.COMMENT, Z80Tokens.BLOCK_COMMENT)
+    val STRINGS = TokenSet.create(Z80Tokens.STRING, Z80Tokens.CHARACTER)
+    val WHITESPACE = TokenSet.create(TokenType.WHITE_SPACE, Z80Tokens.WHITESPACE, Z80Tokens.NEWLINE)
+}
+
+class ExxParserDefinition : ParserDefinition {
+    override fun createLexer(project: Project?) = ExxLexer()
+    override fun createParser(project: Project?) = Z80Parser()
+    override fun getFileNodeType() = FILE
+    override fun getCommentTokens() = ExxTokens.COMMENTS
+    override fun getWhitespaceTokens() = ExxTokens.WHITESPACE
+    override fun getStringLiteralElements() = ExxTokens.STRINGS
+    override fun createFile(viewProvider: FileViewProvider) = object : PsiFileBase(viewProvider, ExxLanguage) {
+        override fun getFileType() = ExxFileType
+    }
+    override fun createElement(node: ASTNode) = Z80ElementImpl(node)
+
+    private companion object {
+        val FILE = IFileElementType(ExxLanguage)
+    }
+}
+
+class ExxCommenter : Commenter {
+    override fun getLineCommentPrefix() = "//"
+    override fun getBlockCommentPrefix() = "/*"
+    override fun getBlockCommentSuffix() = "*/"
+    override fun getCommentedBlockCommentPrefix(): String? = null
+    override fun getCommentedBlockCommentSuffix(): String? = null
+}
