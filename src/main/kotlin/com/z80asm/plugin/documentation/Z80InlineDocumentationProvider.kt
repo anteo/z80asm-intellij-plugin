@@ -12,11 +12,13 @@ import com.intellij.psi.tree.TokenSet
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
 import com.z80asm.plugin.Z80Language
+import com.z80asm.plugin.exx.ExxLanguage
+import com.z80asm.plugin.exx.ExxTokens
 import com.z80asm.plugin.psi.Z80Tokens
 
 internal class Z80InlineDocumentationProvider : InlineDocumentationProvider, DumbAware {
     override fun inlineDocumentationItems(file: PsiFile): Collection<InlineDocumentation> {
-        if (file.language != Z80Language) return emptyList()
+        if (file.language != Z80Language && file.language != ExxLanguage) return emptyList()
         return CachedValuesManager.getCachedValue(file) {
             CachedValueProvider.Result.create(collectComments(file), file)
         }
@@ -41,11 +43,27 @@ internal class Z80InlineDocumentationProvider : InlineDocumentationProvider, Dum
             blockStart = -1
         }
 
-        for (comment in file.node.getChildren(LINE_COMMENTS)) {
+        val commentTokens = if (file.language == ExxLanguage) ExxTokens.COMMENTS else ASM_LINE_COMMENTS
+        for (comment in file.node.getChildren(commentTokens)) {
             ProgressManager.checkCanceled()
             val start = comment.startOffset
             val content = comment.chars
-            if (!content.startsWith(';') || !startsCommentLine(source, start)) continue
+            if (!startsCommentLine(source, start)) continue
+
+            if (content.startsWith("/*")) {
+                finishBlock()
+                val end = start + content.length
+                if (!content.endsWith("*/") || !endsCommentLine(source, end)) continue
+                val text = blockMarkdown(content.subSequence(2, content.length - 2).toString())
+                if (text.isNotBlank()) result.add(Z80InlineComment(file.project, TextRange(start, end), text))
+                continue
+            }
+            val prefixLength = when {
+                content.startsWith(";!") -> 2
+                content.startsWith(';') -> 1
+                file.language == ExxLanguage && content.startsWith("//") -> 2
+                else -> continue
+            }
 
             if (blockStart >= 0 && !LINE_GAP.matches(source.subSequence(blockEnd, start))) {
                 finishBlock()
@@ -53,7 +71,6 @@ internal class Z80InlineDocumentationProvider : InlineDocumentationProvider, Dum
             if (blockStart < 0) blockStart = start
 
             blockEnd = start + content.length
-            val prefixLength = if (content.startsWith(DOC_PREFIX)) DOC_PREFIX.length else 1
             val line = content.subSequence(prefixLength, content.length)
             // The first space separates the marker from Markdown. Further indentation is content.
             markdown.appendLine(line.removePrefix(" "))
@@ -68,6 +85,23 @@ internal class Z80InlineDocumentationProvider : InlineDocumentationProvider, Dum
         return start == 0 || source[start - 1] == '\n' || source[start - 1] == '\r'
     }
 
+    private fun endsCommentLine(source: CharSequence, offset: Int): Boolean {
+        var end = offset
+        while (end < source.length && (source[end] == ' ' || source[end] == '\t')) end++
+        return end == source.length || source[end] == '\n' || source[end] == '\r'
+    }
+
+    private fun blockMarkdown(content: String): String {
+        val lines = content.lines()
+        val decorated = lines.drop(1).any { it.isNotBlank() } &&
+            lines.drop(1).filter(String::isNotBlank).all { it.trimStart().startsWith('*') }
+        return if (decorated) {
+            (listOf(lines.first().trimStart()) + lines.drop(1).map {
+                it.trimStart().removePrefix("*").removePrefix(" ")
+            }).joinToString("\n").trim('\n')
+        } else content.trimIndent()
+    }
+
     private class Z80InlineComment(
         private val project: Project,
         private val range: TextRange,
@@ -80,8 +114,7 @@ internal class Z80InlineDocumentationProvider : InlineDocumentationProvider, Dum
     }
 
     private companion object {
-        const val DOC_PREFIX = ";!"
-        val LINE_COMMENTS = TokenSet.create(Z80Tokens.COMMENT)
+        val ASM_LINE_COMMENTS = TokenSet.create(Z80Tokens.COMMENT)
         val LINE_GAP = Regex("""(?:\r\n|\n|\r)[ \t]*""")
     }
 }

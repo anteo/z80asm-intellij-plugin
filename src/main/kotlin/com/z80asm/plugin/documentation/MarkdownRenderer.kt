@@ -21,6 +21,7 @@ import com.vladsch.flexmark.html.renderer.NodeRenderingHandler
 import com.vladsch.flexmark.parser.Parser
 import com.vladsch.flexmark.util.data.MutableDataSet
 import com.z80asm.plugin.Z80Language
+import com.z80asm.plugin.exx.ExxLanguage
 
 /**
  * Converts the markdown body of a documentation topic to the HTML fragment that
@@ -74,6 +75,7 @@ internal object MarkdownRenderer {
             val block = when (info) {
                 "pseudo", "pseudocode" -> renderPseudocode(code)
                 "asm", "z80" -> QuickDocHighlightingHelper.getStyledCodeBlock(project, Z80Language, code)
+                "exx" -> QuickDocHighlightingHelper.getStyledCodeBlock(project, ExxLanguage, code)
                 else -> QuickDocHighlightingHelper.getStyledCodeBlock(
                     project, QuickDocHighlightingHelper.guessLanguage(info.ifEmpty { null }), code
                 )
