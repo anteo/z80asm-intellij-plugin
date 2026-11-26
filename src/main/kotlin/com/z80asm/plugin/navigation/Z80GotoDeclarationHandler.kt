@@ -3,6 +3,8 @@ package com.z80asm.plugin.navigation
 import com.intellij.codeInsight.navigation.actions.GotoDeclarationHandler
 import com.intellij.openapi.editor.Editor
 import com.intellij.psi.PsiElement
+import com.z80asm.plugin.Z80Language
+import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
 class Z80GotoDeclarationHandler : GotoDeclarationHandler {
@@ -15,6 +17,7 @@ class Z80GotoDeclarationHandler : GotoDeclarationHandler {
         if (sourceElement == null) return null
         val project = sourceElement.project
         val file = sourceElement.containingFile ?: return null
+        if (file.language != Z80Language) return null
 
         val node = sourceElement.node ?: return null
         val type = node.elementType
@@ -39,7 +42,9 @@ class Z80GotoDeclarationHandler : GotoDeclarationHandler {
         val symbolName = rawText.removeSuffix(":").trim()
         if (symbolName.isEmpty()) return null
 
-        val targets = Z80SymbolResolver.findDefinitions(project, file, symbolName)
+        // Let the IDE's Declaration or Usages action take over on a declaration.
+        if ((sourceElement as? Z80SymbolPsi)?.declaration() != null) return null
+        val targets = Z80SymbolResolver.findDefinitions(project, file, symbolName, sourceElement.textOffset)
         if (targets.isNotEmpty()) {
             return targets.toTypedArray()
         }

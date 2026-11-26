@@ -85,7 +85,8 @@ class Z80SimpleLexer : Lexer() {
         }
 
         // Line comment
-        if (bufferSequence[pos] == ';') {
+        if (bufferSequence[pos] == ';' ||
+            (bufferSequence[pos] == '/' && pos + 1 < bufferEnd && bufferSequence[pos + 1] == '/')) {
             while (pos < bufferEnd && bufferSequence[pos] != '\n' && bufferSequence[pos] != '\r') {
                 buffer.append(bufferSequence[pos++])
             }
@@ -193,13 +194,18 @@ class Z80SimpleLexer : Lexer() {
             return
         }
 
-        // Identifier/keyword/label/directive (starting with letter, underscore, or dot followed by alphanumeric/underscore)
-        val isDotIdent = bufferSequence[pos] == '.' && pos + 1 < bufferEnd && (bufferSequence[pos + 1].isLetterOrDigit() || bufferSequence[pos + 1] == '_')
-        if (bufferSequence[pos].isLetter() || bufferSequence[pos] == '_' || isDotIdent) {
-            if (bufferSequence[pos] == '.') {
+        // A qualified SjASMPlus symbol must remain one token for editor navigation.
+        val prefix = bufferSequence[pos]
+        val labelOverride = prefix == '!' && (pos == 0 || bufferSequence[pos - 1] in "\r\n")
+        val prefixedIdentifier = (prefix in ".@" || labelOverride) && pos + 1 < bufferEnd &&
+            isIdentifierCharacter(bufferSequence[pos + 1])
+        if (prefix.isLetter() || prefix == '_' || prefixedIdentifier) {
+            if (prefixedIdentifier) {
                 buffer.append(bufferSequence[pos++])
             }
-            while (pos < bufferEnd && (bufferSequence[pos].isLetterOrDigit() || bufferSequence[pos] == '_')) {
+            while (pos < bufferEnd && (isIdentifierCharacter(bufferSequence[pos]) ||
+                    (bufferSequence[pos] == '.' && pos + 1 < bufferEnd &&
+                        isIdentifierCharacter(bufferSequence[pos + 1])))) {
                 buffer.append(bufferSequence[pos++])
             }
             if (pos < bufferEnd && bufferSequence[pos] == '\'') {
@@ -267,6 +273,8 @@ class Z80SimpleLexer : Lexer() {
 
     private fun isHexDigit(c: Char): Boolean = c.isDigit() || c in 'a'..'f' || c in 'A'..'F'
 
+    private fun isIdentifierCharacter(c: Char): Boolean = c.isLetterOrDigit() || c == '_' || c == '?'
+
     companion object {
         private val Z80_INSTRUCTIONS = setOf(
             "LD", "ADD", "ADC", "SUB", "SBC", "AND", "XOR", "OR", "CP",
@@ -291,6 +299,7 @@ class Z80SimpleLexer : Lexer() {
             "org", "db", "dw", "ds", "defb", "defw", "defm", "defc", "defs",
             "equ", "equs", "if", "else", "endif", "end",
             "macro", "endm", "include", "incbin", "assert", "fail",
+            "module", "endmod", "endmodule", "struct", "ends",
             "block", "endblock", "repeat", "endrep", "while", "endwhile",
             "section", "endsect", "public", "global", "export", "import", "extern",
             "align", "space", "times", "readonly", "readwrite", "binary", "insert", "read", "set"

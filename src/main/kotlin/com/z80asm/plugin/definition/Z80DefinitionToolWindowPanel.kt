@@ -469,7 +469,7 @@ class Z80DefinitionToolWindowPanel(
         // 2. Extract symbol at caret
         val symbolName = extractSymbolAtOffset(text, offset) ?: return null
 
-        return Z80SymbolResolver.findSymbolDefinitions(project, psiFile, symbolName).firstOrNull()
+        return Z80SymbolResolver.findSymbolDefinitions(project, psiFile, symbolName, offset).firstOrNull()
     }
 
     private fun getPsiFile(editor: Editor): PsiFile? {

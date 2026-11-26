@@ -7,6 +7,9 @@ enum class Z80SymbolType {
     MACRO,
     EQUATE,
     DATA,
+    FIELD,
+    MODULE,
+    STRUCT,
     FILE
 }
 

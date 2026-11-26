@@ -1,26 +1,32 @@
 package com.z80asm.plugin.navigation
 
-import com.intellij.lang.ASTNode
+import com.intellij.openapi.fileEditor.OpenFileDescriptor
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.openapi.project.DumbService
+import com.intellij.openapi.project.IndexNotReadyException
 import com.intellij.openapi.application.ApplicationManager
 import com.intellij.openapi.project.Project
-import com.intellij.openapi.roots.ProjectRootManager
+import com.intellij.openapi.roots.ProjectRootModificationTracker
 import com.intellij.openapi.util.Key
-import com.intellij.psi.util.PsiModificationTracker
+import com.intellij.openapi.util.TextRange
 import com.intellij.psi.util.CachedValue
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
+import com.intellij.psi.util.PsiModificationTracker
 import com.intellij.openapi.vfs.LocalFileSystem
-import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
-import com.intellij.openapi.vfs.VirtualFileVisitor
+import com.intellij.openapi.vfs.VirtualFileManager
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.PsiManager
+import com.intellij.psi.impl.FakePsiElement
 import com.intellij.psi.search.FileTypeIndex
 import com.intellij.psi.search.FilenameIndex
 import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.psi.search.PsiSearchHelper
+import com.intellij.psi.search.UsageSearchContext
 import com.z80asm.plugin.Z80FileType
-import com.z80asm.plugin.psi.Z80Tokens
+import com.z80asm.plugin.Z80Language
 import com.z80asm.plugin.settings.Z80ProjectSettings
 import java.io.File
 import java.util.regex.Pattern
@@ -44,282 +50,284 @@ object Z80SymbolResolver {
         }
     }
 
-    private val DATA_DIRECTIVES = setOf(
-        "db", "dw", "ds", "defb", "defw", "defm", "defc",
-        ".db", ".dw", ".ds", ".defb", ".defw", ".defm", ".defc"
-    )
-
-    private val EQUATE_DIRECTIVES = setOf(
-        "equ", "equs", "defc", ".equ", ".equs", ".defc", "set", ".set"
-    )
-
-    private val MACRO_DIRECTIVES = setOf(
-        "macro", ".macro", "equs", ".equs"
-    )
-
-    private val INCLUDE_DIRECTIVES = setOf(
-        "include", ".include", "incbin", ".incbin", "read", ".read", "binary", ".binary", "insert", ".insert"
-    )
-
     private val INCLUDE_PATTERN = Pattern.compile(
         """^[ \t]*(?:\.include|include|\.incbin|incbin|\.read|read|\.binary|binary|\.insert|insert)\s+["'<]?([^"'>\r\n\s]+)["'>]?""",
         Pattern.CASE_INSENSITIVE
     )
 
+    private val SOURCE_EXTENSIONS = setOf("z80", "asm", "asm80", "inc", "mac", "s")
+
+    private val SOURCE_SYMBOLS_KEY = Key.create<CachedValue<Z80SourceSymbols>>("z80asm.source.symbols")
+
+    private fun sourceSymbols(file: PsiFile): Z80SourceSymbols =
+        CachedValuesManager.getManager(file.project).getCachedValue(file, SOURCE_SYMBOLS_KEY, {
+            CachedValueProvider.Result.create(Z80SourceSymbols(file.viewProvider.contents), file)
+        }, false)
+
     fun findDefinitions(
         project: Project,
         currentFile: PsiFile?,
-        symbolName: String
-    ): List<PsiElement> {
-        return findSymbolDefinitions(project, currentFile, symbolName).map { it.element }
-    }
+        symbolName: String,
+        offset: Int? = null
+    ): List<PsiElement> =
+        findSymbolDefinitions(project, currentFile, symbolName, offset).map { it.element }
 
     fun findSymbolDefinitions(
         project: Project,
         currentFile: PsiFile?,
-        symbolName: String
-    ): List<Z80SymbolDefinition> {
-        return runReadActionSafely {
-            val cleanName = normalizeSymbolName(symbolName)
-            if (cleanName.isEmpty()) return@runReadActionSafely emptyList()
+        symbolName: String,
+        offset: Int? = null
+    ): List<Z80SymbolDefinition> = runReadActionSafely {
+        val cleanName = normalizeSymbolName(symbolName)
+        if (cleanName.isEmpty()) return@runReadActionSafely emptyList()
 
-            // 0. Check if symbol is a file reference directly
-            if (cleanName.contains(".") || cleanName.endsWith(".asm") || cleanName.endsWith(".z80") || cleanName.endsWith(".inc")) {
-                val fileRef = findFileReference(project, currentFile, cleanName)
-                if (fileRef != null) {
-                    return@runReadActionSafely listOf(
-                        Z80SymbolDefinition(
-                            name = fileRef.name,
-                            type = Z80SymbolType.FILE,
-                            element = fileRef,
-                            offset = 0,
-                            description = "File '${fileRef.name}'"
-                        )
-                    )
-                }
-            }
-
-            // 1. Search in current file first
-            if (currentFile != null) {
-                val fileDefs = findDefinitionsInFile(currentFile, cleanName)
-                if (fileDefs.isNotEmpty()) {
-                    return@runReadActionSafely fileDefs
-                }
-            }
-
-            // 2. Search across include hierarchy / top file ordered sequence
-            // This ensures if file A is included before file B in top file, file B finds file A's definitions!
-            val orderedFiles = getIncludeOrderedFiles(project, currentFile)
-            val visitedFiles = mutableSetOf<VirtualFile>()
-            currentFile?.virtualFile?.let { visitedFiles.add(it) }
-
-            val includeDefs = mutableListOf<Z80SymbolDefinition>()
-            for (file in orderedFiles) {
-                val vf = file.virtualFile ?: continue
-                if (!visitedFiles.add(vf)) continue
-
-                val defs = findDefinitionsInFile(file, cleanName)
-                if (defs.isNotEmpty()) {
-                    includeDefs.addAll(defs)
-                }
-            }
-
-            if (includeDefs.isNotEmpty()) {
-                return@runReadActionSafely includeDefs.sortedByDescending { it.name == cleanName }
-            }
-
-            // 3. Search across all other project assembly files as fallback
-            val projectDefs = mutableListOf<Z80SymbolDefinition>()
-            val allFiles = getAllProjectZ80Files(project)
-            for (file in allFiles) {
-                val vf = file.virtualFile ?: continue
-                if (!visitedFiles.add(vf)) continue
-
-                projectDefs.addAll(findDefinitionsInFile(file, cleanName))
-            }
-
-            // Sort exact case matches first
-            projectDefs.sortedByDescending { it.name == cleanName }
+        if (currentFile != null && sourceSymbols(currentFile).imports(cleanName)) {
+            return@runReadActionSafely findPublicDefinitions(project, cleanName)
         }
+
+        if ('/' in cleanName || cleanName.substringAfterLast('.', "").lowercase() in SOURCE_EXTENSIONS) {
+            findFileReference(project, currentFile, cleanName)?.let { file ->
+                return@runReadActionSafely listOf(
+                    Z80SymbolDefinition(file.name, Z80SymbolType.FILE, file, 0, "File '${file.name}'")
+                )
+            }
+        }
+
+        if (currentFile != null && offset == null) {
+            findDefinitionsInFile(currentFile, cleanName).takeIf { it.isNotEmpty() }?.let { return@runReadActionSafely it }
+        }
+
+        val context = resolutionContext(project, currentFile)
+        val names = lookupNames(context, currentFile, cleanName, offset)
+        findMatches(context, currentFile, names).takeIf { it.isNotEmpty() }?.let { return@runReadActionSafely it }
+        if (DumbService.isDumb(project)) return@runReadActionSafely emptyList()
+
+        val fallback = projectResolutionContext(project)
+        val fallbackNames = lookupNames(fallback, currentFile, cleanName, offset)
+        findMatches(fallback, currentFile, (names + fallbackNames).distinct())
+    }
+
+    private fun findPublicDefinitions(project: Project, name: String): List<Z80SymbolDefinition> {
+        if (DumbService.isDumb(project)) return emptyList()
+        val candidates = mutableSetOf<VirtualFile>()
+        try {
+            PsiSearchHelper.getInstance(project).processCandidateFilesForText(
+                GlobalSearchScope.projectScope(project), UsageSearchContext.IN_CODE, true, name
+            ) { file ->
+                if (isZ80VirtualFile(file)) candidates.add(file)
+                true
+            }
+        } catch (_: IndexNotReadyException) {
+            return emptyList()
+        }
+
+        val manager = PsiManager.getInstance(project)
+        return candidates.sortedBy { it.path }.flatMap { virtualFile ->
+            ProgressManager.checkCanceled()
+            val file = manager.findFile(virtualFile) ?: return@flatMap emptyList()
+            sourceSymbols(file).exportedDefinitions(name).map { toDefinition(file, it, name) }
+        }
+    }
+
+    internal fun declarationAt(file: PsiFile, offset: Int): Z80SourceSymbol? {
+        val source = sourceSymbols(file)
+        source.definitionAt(offset)?.let { return it }
+        val call = source.macroCallAt(offset) ?: return null
+        val visibleExports = resolutionContext(file.project, file).macros[call.name]
+        val exports = visibleExports ?: if (DumbService.isDumb(file.project)) {
+            null
+        } else {
+            projectResolutionContext(file.project).macros[call.name]
+        }
+        val generated = call.definitions(exports.orEmpty()).filter { it.offset == offset }
+        return generated.firstOrNull { it.type == Z80SymbolType.LABEL } ?: generated.firstOrNull()
+    }
+
+    private data class ScopedFile(val file: PsiFile, val module: String)
+    private data class ScopedSymbol(val file: PsiFile, val symbol: Z80SourceSymbol, val name: String)
+
+    private class ResolutionContext(files: List<ScopedFile>) {
+        val modules = files.groupBy({ it.file }, { it.module })
+        val macros = macroExports(files)
+        val symbols = modules.keys.associateWith { sourceSymbols(it).resolve(macros) }
+        val names: Map<String, List<ScopedSymbol>> = buildMap<String, MutableList<ScopedSymbol>> {
+            for ((file, module) in files) {
+                ProgressManager.checkCanceled()
+                val resolved = symbols.getValue(file)
+                for (symbol in resolved.definitions) {
+                    val name = resolved.qualifiedName(symbol, module)
+                    getOrPut(name.lowercase()) { mutableListOf() }.add(ScopedSymbol(file, symbol, name))
+                }
+            }
+        }
+    }
+
+    private val AUTO_TOP_FILE_KEY = Key.create<CachedValue<PsiFile>>("z80asm.auto.top.file")
+    private val TOP_SYMBOL_CONTEXT_KEY = Key.create<CachedValue<ResolutionContext>>("z80asm.top.symbols")
+    private val PROJECT_SYMBOL_CONTEXT_KEY = Key.create<CachedValue<ResolutionContext>>("z80asm.project.symbols")
+
+    private fun resolutionContext(project: Project, file: PsiFile?): ResolutionContext {
+        if (DumbService.isDumb(project)) {
+            return ResolutionContext(listOfNotNull(file?.let { ScopedFile(it, "") }))
+        }
+        val manager = CachedValuesManager.getManager(project)
+        val root = Z80ProjectSettings.getInstance(project).getMainPsiFile() ?: file?.let {
+            manager.getCachedValue(it, AUTO_TOP_FILE_KEY, {
+                CachedValueProvider.Result.create(findTopFile(project, it) ?: it, *resolutionDependencies(project))
+            }, false)
+        }
+        val included = root?.let {
+            manager.getCachedValue(it, TOP_SYMBOL_CONTEXT_KEY, {
+                CachedValueProvider.Result.create(
+                    ResolutionContext(scopedSourceFiles(it)), *resolutionDependencies(project)
+                )
+            }, false)
+        }
+        return included ?: ResolutionContext(listOfNotNull(file?.let { ScopedFile(it, "") }))
+    }
+
+    private fun projectResolutionContext(project: Project): ResolutionContext =
+        CachedValuesManager.getManager(project).getCachedValue(project, PROJECT_SYMBOL_CONTEXT_KEY, {
+            val files = getAllProjectZ80Files(project)
+            val scoped = files.asSequence().filter { sourceSymbols(it).hasModules }
+                .flatMap { scopedSourceFiles(it).asSequence() }
+            val contexts = (scoped + files.asSequence().map { ScopedFile(it, "") }).distinct().toList()
+            CachedValueProvider.Result.create(ResolutionContext(contexts), *resolutionDependencies(project))
+        }, false)
+
+    private fun resolutionDependencies(project: Project): Array<Any> = arrayOf(
+        PsiModificationTracker.MODIFICATION_COUNT,
+        VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS,
+        ProjectRootModificationTracker.getInstance(project),
+        DumbService.getInstance(project).modificationTracker
+    )
+
+    private fun lookupNames(
+        context: ResolutionContext, file: PsiFile?, name: String, offset: Int?
+    ): List<String> {
+        if (file == null || offset == null) return listOf(name.removePrefix("@"))
+
+        val source = sourceSymbols(file)
+        val modules = context.modules[file].orEmpty().ifEmpty { listOf("") }
+        if (source.isLocalLabel(name)) {
+            val resolved = context.symbols[file] ?: source.resolve(context.macros)
+            return modules.map { resolved.qualifyLocal(name, it, offset) }.distinct()
+        }
+        if (name.startsWith('@')) return listOf(name.drop(1))
+        return (modules.map { qualify(qualify(it, source.moduleAt(offset)), name) } + name).distinct()
+    }
+
+    private fun findMatches(
+        context: ResolutionContext, file: PsiFile?, names: List<String>
+    ): List<Z80SymbolDefinition> {
+        val unindexed = file?.takeUnless { context.symbols.containsKey(it) }?.let {
+            val resolved = sourceSymbols(it).resolve(context.macros)
+            resolved.definitions.map { symbol -> ScopedSymbol(it, symbol, resolved.qualifiedName(symbol, "")) }
+        }.orEmpty()
+
+        for (name in names) {
+            val matches = unindexed.filter { it.name.equals(name, true) } + context.names[name.lowercase()].orEmpty()
+            if (matches.isEmpty()) continue
+            val exact = matches.filter { it.name == name }
+            val candidates = exact.ifEmpty { matches }
+            val local = candidates.filter { it.file == file }
+            return local.ifEmpty { candidates }.distinctBy { it.file to it.symbol.offset }
+                .map { toDefinition(it.file, it.symbol, it.name) }
+        }
+        return emptyList()
+    }
+
+    private fun scopedSourceFiles(root: PsiFile): List<ScopedFile> {
+        val scopes = linkedSetOf<ScopedFile>()
+        val active = mutableSetOf<VirtualFile>()
+
+        fun visit(file: PsiFile, inheritedModule: String) {
+            ProgressManager.checkCanceled()
+            val virtualFile = file.virtualFile ?: return
+            if (!active.add(virtualFile)) return
+            try {
+                if (!scopes.add(ScopedFile(file, inheritedModule))) return
+                val source = sourceSymbols(file)
+                for (include in getIncludeDirectivesInFile(file)) {
+                    if (!include.directive.equals("include", true) &&
+                        !include.directive.equals(".include", true)) continue
+                    val included = findFileReference(file.project, file, include.pathString) ?: continue
+                    if (included.virtualFile?.let(::isZ80VirtualFile) != true) continue
+                    visit(included, qualify(inheritedModule, source.moduleAt(include.offset)))
+                }
+            } finally {
+                active.remove(virtualFile)
+            }
+        }
+
+        visit(root, "")
+        return scopes.toList()
+    }
+
+    private fun macroExports(files: List<ScopedFile>): Map<String, List<Z80MacroExport>> {
+        val macros = mutableMapOf<String, List<Z80MacroExport>>()
+        for (file in files) {
+            ProgressManager.checkCanceled()
+            sourceSymbols(file.file).macroExports.forEach { (name, exports) ->
+                macros.putIfAbsent(name, exports)
+            }
+        }
+        return macros
     }
 
     fun findDefinitionsInFile(file: PsiFile, symbolName: String): List<Z80SymbolDefinition> {
-        val cleanName = normalizeSymbolName(symbolName)
-        if (cleanName.isEmpty()) return emptyList()
-
-        val allDefs = getAllDefinitionsInFile(file)
-        val matching = allDefs.filter { it.name.equals(cleanName, ignoreCase = true) }
-        if (matching.isNotEmpty()) {
-            return matching.sortedByDescending { it.name == cleanName }
-        }
-        val stripped = cleanName.removePrefix(".")
-        val fallback = allDefs.filter { it.name.removePrefix(".").equals(stripped, ignoreCase = true) }
-        return fallback.sortedByDescending { it.name.removePrefix(".") == stripped }
+        val name = normalizeSymbolName(symbolName).removePrefix("@")
+        if (name.isEmpty()) return emptyList()
+        val definitions = getAllDefinitionsInFile(file)
+        val exact = definitions.filter { it.name.equals(name, true) }
+        if (exact.isNotEmpty() || !name.startsWith('.')) return exact
+        return definitions.filter { it.name.endsWith(name, true) }.singleOrNull()?.let(::listOf).orEmpty()
     }
 
     fun getAllDefinitionsInFile(file: PsiFile): List<Z80SymbolDefinition> {
-        val rootNode = file.node ?: return emptyList()
-        val definitions = mutableListOf<Z80SymbolDefinition>()
-
-        // Flatten non-whitespace/non-comment tokens while preserving line structure
-        val tokens = mutableListOf<ASTNode>()
-        collectTokens(rootNode, tokens)
-
-        var index = 0
-        var isStartOfLine = true
-
-        while (index < tokens.size) {
-            val token = tokens[index]
-            val type = token.elementType
-
-            if (type == Z80Tokens.NEWLINE) {
-                isStartOfLine = true
-                index++
-                continue
-            }
-
-            if (type == Z80Tokens.WHITESPACE || type == Z80Tokens.COMMENT || type == Z80Tokens.BLOCK_COMMENT) {
-                index++
-                continue
-            }
-
-            // Case 1: Explicit Label (e.g. `start:`, `_loop:`)
-            if (type == Z80Tokens.LABEL) {
-                val labelName = token.text.trimEnd(':').trim()
-                if (labelName.isNotEmpty()) {
-                    definitions.add(
-                        Z80SymbolDefinition(
-                            name = labelName,
-                            type = Z80SymbolType.LABEL,
-                            element = token.psi ?: file,
-                            offset = token.startOffset,
-                            description = "Label '$labelName'"
-                        )
-                    )
-                }
-                isStartOfLine = false
-                index++
-                continue
-            }
-
-            // Look ahead for the next significant token on the same line
-            val nextSignificantIndex = findNextSignificantTokenOnSameLine(tokens, index + 1)
-            val nextToken = if (nextSignificantIndex in tokens.indices) tokens[nextSignificantIndex] else null
-
-            // Case 2: Macro Definition (`MY_MACRO macro` or `macro MY_MACRO`)
-            if (type == Z80Tokens.DIRECTIVE && isMacroDirective(token.text)) {
-                if (nextToken != null && (nextToken.elementType == Z80Tokens.IDENTIFIER || nextToken.elementType == Z80Tokens.LABEL)) {
-                    val macroName = nextToken.text.trimEnd(':').trim()
-                    if (macroName.isNotEmpty()) {
-                        definitions.add(
-                            Z80SymbolDefinition(
-                                name = macroName,
-                                type = Z80SymbolType.MACRO,
-                                element = nextToken.psi ?: file,
-                                offset = nextToken.startOffset,
-                                description = "Macro '$macroName'"
-                            )
-                        )
-                    }
-                }
-                isStartOfLine = false
-                index++
-                continue
-            }
-
-            // Case 3: Identifier followed by directive or operator
-            if (type == Z80Tokens.IDENTIFIER) {
-                val identText = token.text.trim()
-
-                if (nextToken != null) {
-                    val nextType = nextToken.elementType
-                    val nextText = nextToken.text.lowercase().trim()
-
-                    when {
-                        // `MY_MACRO macro`
-                        nextType == Z80Tokens.DIRECTIVE && isMacroDirective(nextText) -> {
-                            definitions.add(
-                                Z80SymbolDefinition(
-                                    name = identText,
-                                    type = Z80SymbolType.MACRO,
-                                    element = token.psi ?: file,
-                                    offset = token.startOffset,
-                                    description = "Macro '$identText'"
-                                )
-                            )
-                        }
-                        // `CONST equ 100` / `MSG equs "Hello"` / `CONST defc 5`
-                        nextType == Z80Tokens.DIRECTIVE && EQUATE_DIRECTIVES.contains(nextText) -> {
-                            definitions.add(
-                                Z80SymbolDefinition(
-                                    name = identText,
-                                    type = Z80SymbolType.EQUATE,
-                                    element = token.psi ?: file,
-                                    offset = token.startOffset,
-                                    description = "Equate constant '$identText'"
-                                )
-                            )
-                        }
-                        // `CONST = 100`
-                        nextType == Z80Tokens.OPERATOR && nextToken.text.trim() == "=" -> {
-                            definitions.add(
-                                Z80SymbolDefinition(
-                                    name = identText,
-                                    type = Z80SymbolType.EQUATE,
-                                    element = token.psi ?: file,
-                                    offset = token.startOffset,
-                                    description = "Equate constant '$identText'"
-                                )
-                            )
-                        }
-                        // `DATA_ARR db 1, 2, 3` / `TABLE dw 0x1000`
-                        nextType == Z80Tokens.DIRECTIVE && DATA_DIRECTIVES.contains(nextText) -> {
-                            definitions.add(
-                                Z80SymbolDefinition(
-                                    name = identText,
-                                    type = Z80SymbolType.DATA,
-                                    element = token.psi ?: file,
-                                    offset = token.startOffset,
-                                    description = "Data '$identText'"
-                                )
-                            )
-                        }
-                        // Column-0 label without colon followed by instruction: `start  ld a, 0`
-                        isStartOfLine && nextType == Z80Tokens.INSTRUCTION -> {
-                            definitions.add(
-                                Z80SymbolDefinition(
-                                    name = identText,
-                                    type = Z80SymbolType.LABEL,
-                                    element = token.psi ?: file,
-                                    offset = token.startOffset,
-                                    description = "Label '$identText'"
-                                )
-                            )
-                        }
-                    }
-                }
-            }
-
-            isStartOfLine = false
-            index++
+        if (file.language != Z80Language && file.virtualFile?.let(::isZ80VirtualFile) != true) {
+            return emptyList()
         }
-
-        return definitions
+        val source = sourceSymbols(file)
+        val resolved = source.resolve(source.macroExports)
+        return resolved.definitions.map { toDefinition(file, it, resolved.qualifiedName(it, "")) }
     }
 
-    private fun collectTokens(node: ASTNode, tokens: MutableList<ASTNode>) {
-        if (node.firstChildNode == null) {
-            tokens.add(node)
-        } else {
-            var child: ASTNode? = node.firstChildNode
-            while (child != null) {
-                collectTokens(child, tokens)
-                child = child.treeNext
-            }
+    private fun toDefinition(file: PsiFile, symbol: Z80SourceSymbol, name: String): Z80SymbolDefinition {
+        val element = if (file.language == Z80Language) file.findElementAt(symbol.offset) else null
+        val target = element ?: SourceDefinitionTarget(file, symbol.offset, symbol.name)
+        val description = "${symbol.type.name.lowercase().replaceFirstChar { it.uppercase() }} '$name'"
+        return Z80SymbolDefinition(name, symbol.type, target, symbol.offset, description)
+    }
+
+    // Include files can belong to another language in CLion. Keep the original file
+    // association and still navigate to the symbol's offset in that file.
+    private class SourceDefinitionTarget(
+        private val file: PsiFile,
+        private val offset: Int,
+        private val symbolName: String
+    ) : FakePsiElement() {
+        override fun getParent(): PsiElement = file
+        override fun getContainingFile(): PsiFile = file
+        override fun getName(): String = symbolName
+        override fun getTextOffset(): Int = offset
+        override fun getTextRange(): TextRange = TextRange.from(offset, 0)
+        override fun isValid(): Boolean = file.isValid
+        override fun canNavigate(): Boolean = file.virtualFile?.isValid == true
+        override fun canNavigateToSource(): Boolean = canNavigate()
+        override fun navigate(requestFocus: Boolean) {
+            file.virtualFile?.let { OpenFileDescriptor(file.project, it, offset).navigate(requestFocus) }
         }
     }
 
-    fun getIncludeDirectivesInFile(file: PsiFile): List<Z80IncludeEntry> {
+    private val SOURCE_INCLUDES_KEY = Key.create<CachedValue<List<Z80IncludeEntry>>>("z80asm.source.includes")
+
+    fun getIncludeDirectivesInFile(file: PsiFile): List<Z80IncludeEntry> =
+        CachedValuesManager.getManager(file.project).getCachedValue(file, SOURCE_INCLUDES_KEY, {
+            CachedValueProvider.Result.create(readIncludeDirectives(file), file)
+        }, false)
+
+    private fun readIncludeDirectives(file: PsiFile): List<Z80IncludeEntry> {
         val text = file.text ?: return emptyList()
         val entries = mutableListOf<Z80IncludeEntry>()
         val lines = text.lines()
@@ -336,7 +344,7 @@ object Z80SymbolResolver {
                 entries.add(
                     Z80IncludeEntry(
                         pathString = pathString,
-                        directive = line.trim().substringBefore(' ').trim(),
+                        directive = matcher.group().trimStart().takeWhile { !it.isWhitespace() },
                         offset = matchStart,
                         length = matchLen,
                         element = element
@@ -410,9 +418,12 @@ object Z80SymbolResolver {
         val parents = mutableListOf<PsiFile>()
 
         for (candidate in allFiles) {
+            ProgressManager.checkCanceled()
             if (candidate.virtualFile == targetVf) continue
-            val included = getIncludedFiles(candidate, recursive = false)
-            if (included.any { it.virtualFile == targetVf }) {
+            val matchingIncludes = getIncludeDirectivesInFile(candidate).filter {
+                it.pathString.substringAfterLast('/').equals(targetVf.name, ignoreCase = true)
+            }
+            if (matchingIncludes.any { findFileReference(project, candidate, it.pathString)?.virtualFile == targetVf }) {
                 parents.add(candidate)
             }
         }
@@ -428,16 +439,14 @@ object Z80SymbolResolver {
             return configuredMain
         }
 
+        // 2. Use only the current file's actual include ancestors.
+        if (currentFile != null) {
+            if (sourceSymbols(currentFile).isLinkerSource) return currentFile
+            return traceRootParent(currentFile, mutableSetOf())
+        }
+
         val allFiles = getAllProjectZ80Files(project)
         if (allFiles.isEmpty()) return null
-
-        // 2. If currentFile is given, trace its root parent file
-        if (currentFile != null) {
-            val root = traceRootParent(currentFile, mutableSetOf())
-            if (root != currentFile) {
-                return root
-            }
-        }
 
         // 3. Auto-detect candidate root files: files that include others but are not included by any file
         val includedByAny = mutableSetOf<VirtualFile>()
@@ -542,77 +551,39 @@ object Z80SymbolResolver {
 
     private val PROJECT_Z80_FILES_KEY = Key.create<CachedValue<List<VirtualFile>>>("z80asm.project.z80.files")
 
-    fun getAllProjectZ80VirtualFiles(project: Project): List<VirtualFile> {
-        return runReadActionSafely {
-            CachedValuesManager.getManager(project).getCachedValue(
-                project,
-                PROJECT_Z80_FILES_KEY,
-                {
-                    CachedValueProvider.Result.create(
-                        computeAllProjectZ80VirtualFiles(project),
-                        PsiModificationTracker.MODIFICATION_COUNT
-                    )
-                },
-                false
-            )
+    fun getAllProjectZ80VirtualFiles(project: Project): List<VirtualFile> = runReadActionSafely {
+        val dumbService = DumbService.getInstance(project)
+        if (dumbService.isDumb) return@runReadActionSafely emptyList()
+        try {
+            CachedValuesManager.getManager(project).getCachedValue(project, PROJECT_Z80_FILES_KEY, {
+                CachedValueProvider.Result.create(
+                    indexedZ80Files(project),
+                    VirtualFileManager.VFS_STRUCTURE_MODIFICATIONS,
+                    ProjectRootModificationTracker.getInstance(project),
+                    dumbService.modificationTracker
+                )
+            }, false)
+        } catch (_: IndexNotReadyException) {
+            emptyList()
         }
     }
 
-    private fun computeAllProjectZ80VirtualFiles(project: Project): List<VirtualFile> {
-        return runReadActionSafely {
-            val result = mutableListOf<VirtualFile>()
-            val seen = mutableSetOf<String>()
-
-            // 1. FileTypeIndex
-            try {
-                val indexed = FileTypeIndex.getFiles(Z80FileType, GlobalSearchScope.projectScope(project))
-                for (vf in indexed) {
-                    if (vf.isValid && seen.add(vf.path)) {
-                        result.add(vf)
-                    }
-                }
-            } catch (_: Exception) {}
-
-            // 2. ProjectRootManager content roots traversal
-            try {
-                val roots = ProjectRootManager.getInstance(project).contentRoots
-                for (root in roots) {
-                    VfsUtilCore.visitChildrenRecursively(root, object : VirtualFileVisitor<Void>() {
-                        override fun visitFile(file: VirtualFile): Boolean {
-                            if (file.isDirectory) return true
-                            if (isZ80VirtualFile(file) && seen.add(file.path)) {
-                                result.add(file)
-                            }
-                            return true
-                        }
-                    })
-                }
-            } catch (_: Exception) {}
-
-            // 3. Base path traversal
-            val basePath = project.basePath
-            if (basePath != null) {
-                val baseDir = LocalFileSystem.getInstance().findFileByPath(basePath)
-                if (baseDir != null && !rootsContain(ProjectRootManager.getInstance(project).contentRoots, baseDir)) {
-                    VfsUtilCore.visitChildrenRecursively(baseDir, object : VirtualFileVisitor<Void>() {
-                        override fun visitFile(file: VirtualFile): Boolean {
-                            if (file.isDirectory) return true
-                            if (isZ80VirtualFile(file) && seen.add(file.path)) {
-                                result.add(file)
-                            }
-                            return true
-                        }
-                    })
-                }
+    private fun indexedZ80Files(project: Project): List<VirtualFile> {
+        val scope = GlobalSearchScope.projectScope(project)
+        val files = FileTypeIndex.getFiles(Z80FileType, scope).toMutableSet()
+        val sourceNames = mutableSetOf<String>()
+        FilenameIndex.processAllFileNames({ name ->
+            ProgressManager.checkCanceled()
+            if (name.substringAfterLast('.', "").lowercase() in SOURCE_EXTENSIONS) {
+                sourceNames.add(name)
             }
-
-            result
+            true
+        }, scope, null)
+        for (name in sourceNames) {
+            ProgressManager.checkCanceled()
+            files.addAll(FilenameIndex.getVirtualFilesByName(name, scope))
         }
-    }
-
-    private fun rootsContain(roots: Array<VirtualFile>?, target: VirtualFile): Boolean {
-        if (roots == null) return false
-        return roots.any { it.path == target.path }
+        return files.filter(::isZ80VirtualFile).sortedBy { it.path }
     }
 
     fun getAllProjectZ80Files(project: Project): List<PsiFile> {
@@ -623,9 +594,9 @@ object Z80SymbolResolver {
     }
 
     fun isZ80VirtualFile(file: VirtualFile): Boolean {
-        if (file.fileType == Z80FileType) return true
-        val ext = file.extension?.lowercase() ?: return false
-        return ext == "z80" || ext == "asm" || ext == "asm80" || ext == "inc" || ext == "mac" || ext == "s"
+        if (!file.isValid || file.isDirectory) return false
+        val type = file.fileType
+        return !type.isBinary && (type == Z80FileType || file.extension?.lowercase() in SOURCE_EXTENSIONS)
     }
 
     fun findFileReference(project: Project, currentFile: PsiFile?, pathString: String): PsiFile? {
@@ -633,7 +604,12 @@ object Z80SymbolResolver {
             val cleanPath = pathString.trim('\"', '\'', '<', '>', ' ', '\t')
             if (cleanPath.isEmpty()) return@runReadActionSafely null
 
-            val fileName = File(cleanPath).name
+            val requestedFile = File(cleanPath)
+            val fileName = requestedFile.name
+            if (requestedFile.isAbsolute) {
+                val target = LocalFileSystem.getInstance().findFileByPath(cleanPath)
+                return@runReadActionSafely target?.let { PsiManager.getInstance(project).findFile(it) }
+            }
 
             // 1. Check relative to current file's parent directory
             val currentVirtualFile = currentFile?.virtualFile
@@ -661,46 +637,31 @@ object Z80SymbolResolver {
                 }
             }
 
-            // 3. Search project scope for matching file name using FilenameIndex
-            try {
-                val matchingFiles = FilenameIndex.getVirtualFilesByName(fileName, GlobalSearchScope.projectScope(project))
-                val psiManager = PsiManager.getInstance(project)
-                for (vf in matchingFiles) {
-                    if (vf.isValid && (vf.path.endsWith(cleanPath) || vf.name.equals(fileName, ignoreCase = true))) {
-                        val psiFile = psiManager.findFile(vf)
-                        if (psiFile != null) return@runReadActionSafely psiFile
-                    }
-                }
-            } catch (_: Exception) {}
-
-            // 4. Search all scanned project virtual files
-            val allVfs = getAllProjectZ80VirtualFiles(project)
-            val psiManager = PsiManager.getInstance(project)
-            for (vf in allVfs) {
-                if (vf.name.equals(fileName, ignoreCase = true) || vf.path.endsWith(cleanPath)) {
-                    val psiFile = psiManager.findFile(vf)
-                    if (psiFile != null) return@runReadActionSafely psiFile
-                }
+            // An assembler include directory can supply the missing prefix. Keep
+            // the entire requested path so duplicate basenames do not cross banks.
+            val suffix = "/" + cleanPath.removePrefix("./")
+            if (DumbService.isDumb(project)) return@runReadActionSafely null
+            val candidates = try {
+                FilenameIndex.getVirtualFilesByName(fileName, GlobalSearchScope.projectScope(project))
+                    .filterTo(mutableSetOf()) { it.isValid && it.path.endsWith(suffix) }
+            } catch (_: IndexNotReadyException) {
+                return@runReadActionSafely null
             }
-
-            null
+            val target = closestInclude(currentVirtualFile, candidates) ?: return@runReadActionSafely null
+            PsiManager.getInstance(project).findFile(target)
         }
     }
 
-    private fun findNextSignificantTokenOnSameLine(tokens: List<ASTNode>, startIndex: Int): Int {
-        for (i in startIndex until tokens.size) {
-            val type = tokens[i].elementType
-            if (type == Z80Tokens.NEWLINE) return -1
-            if (type != Z80Tokens.WHITESPACE && type != Z80Tokens.COMMENT && type != Z80Tokens.BLOCK_COMMENT) {
-                return i
-            }
+    private fun closestInclude(from: VirtualFile?, candidates: Set<VirtualFile>): VirtualFile? {
+        if (candidates.size <= 1 || from == null) return candidates.singleOrNull()
+        val parentPath = from.parent?.path.orEmpty().split('/')
+        val byDistance = candidates.groupBy { target ->
+            val targetPath = target.parent?.path.orEmpty().split('/')
+            val shared = parentPath.asSequence().zip(targetPath.asSequence())
+                .takeWhile { (left, right) -> left == right }.count()
+            parentPath.size + targetPath.size - 2 * shared
         }
-        return -1
-    }
-
-    private fun isMacroDirective(text: String): Boolean {
-        val lower = text.lowercase().trim()
-        return MACRO_DIRECTIVES.contains(lower)
+        return byDistance[byDistance.keys.min()]?.singleOrNull()
     }
 
     private fun normalizeSymbolName(symbol: String): String {

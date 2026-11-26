@@ -1,10 +1,68 @@
 package com.z80asm.plugin.navigation
 
 import com.intellij.openapi.util.TextRange
+import com.intellij.psi.PsiFile
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.z80asm.plugin.reference.Z80SymbolReference
+import com.z80asm.plugin.settings.Z80ProjectSettings
 
 class Z80NavigationTest : BasePlatformTestCase() {
+
+    fun testSjasmPlusDefinitionsThroughModuleIncludes() {
+        val main = myFixture.addFileToProject("src/rom.asm", """
+                    include "abi/banks.inc"
+                    include "abi/structures.inc"
+                    include "code/caller.asm"
+                    module storage_rom
+                    include "abi/mapper.inc"
+                    endmodule
+                    module video_rom
+                    include "abi/mapper.inc"
+                    include "code/video_mapped.asm"
+                    endmodule
+        """.trimIndent())
+        Z80ProjectSettings.getInstance(project).setMainFile(main.virtualFile)
+        myFixture.addFileToProject("include/abi/banks.inc", """
+                    macro ROM_ENTRY name?
+            name?_far equ 0
+            name?:
+                    endm
+        """.trimIndent())
+        myFixture.addFileToProject("include/abi/mapper.inc", "        include \"code/map.asm\"")
+        val structures = myFixture.addFileToProject("include/abi/structures.inc", """
+                    struct VID_SESSION
+            buffer  word
+                    ends
+        """.trimIndent())
+        val mapper = myFixture.addFileToProject("src/code/map.asm", "        ROM_ENTRY map_system_enter")
+        myFixture.addFileToProject("src/other/map.asm", "map_system_enter:")
+        val mapped = myFixture.addFileToProject("src/code/video_mapped.asm", """
+                    ROM_ENTRY rst8_video_mapped
+                    call map_system_enter
+                    ld ix, -VID_SESSION
+                    ld (ix + VID_SESSION.buffer), a
+        """.trimIndent())
+        val caller = myFixture.addFileToProject("src/code/caller.asm", """
+                    ROM_FAR_CALL video_rom.rst8_video_mapped
+        """.trimIndent())
+        val handler = Z80GotoDeclarationHandler()
+
+        fun assertTarget(
+            file: PsiFile, reference: String, expected: PsiFile, declaration: String
+        ) {
+            val offset = file.text.lastIndexOf(reference) + reference.length - 2
+            val targets = handler.getGotoDeclarationTargets(file.findElementAt(offset), offset, null)
+            assertNotNull(targets)
+            assertEquals(1, targets!!.size)
+            assertEquals(expected, targets[0].containingFile)
+            assertEquals(expected.text.indexOf(declaration), targets[0].textOffset)
+        }
+
+        assertTarget(caller, "video_rom.rst8_video_mapped", mapped, "rst8_video_mapped")
+        assertTarget(mapped, "map_system_enter", mapper, "map_system_enter")
+        assertTarget(mapped, "-VID_SESSION", structures, "VID_SESSION")
+        assertTarget(mapped, "VID_SESSION.buffer", structures, "buffer")
+    }
 
     fun testLabelNavigation() {
         val file = myFixture.configureByText(

@@ -14,7 +14,7 @@ class Z80SymbolReference(
     override fun resolve(): PsiElement? {
         val project = element.project
         val file = element.containingFile
-        val defs = Z80SymbolResolver.findDefinitions(project, file, symbolName)
+        val defs = Z80SymbolResolver.findDefinitions(project, file, symbolName, element.textOffset)
         return defs.firstOrNull()
     }
 

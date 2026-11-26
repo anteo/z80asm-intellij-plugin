@@ -19,15 +19,6 @@ class Z80ReferenceContributor : PsiReferenceContributor() {
                     val node = element.node ?: return PsiReference.EMPTY_ARRAY
                     val type = node.elementType
 
-                    if (type == Z80Tokens.IDENTIFIER) {
-                        val text = element.text
-                        if (text.isNotEmpty()) {
-                            return arrayOf(
-                                Z80SymbolReference(element, TextRange(0, text.length), text)
-                            )
-                        }
-                    }
-
                     if (type == Z80Tokens.STRING) {
                         val text = element.text
                         val clean = text.trim('\"', '\'')

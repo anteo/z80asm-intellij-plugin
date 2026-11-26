@@ -1,0 +1,42 @@
+package com.z80asm.plugin.psi
+
+import com.intellij.openapi.util.TextRange
+import com.intellij.psi.PsiElement
+import com.intellij.psi.PsiNameIdentifierOwner
+import com.intellij.psi.PsiReference
+import com.intellij.psi.impl.source.tree.LeafPsiElement
+import com.intellij.psi.search.GlobalSearchScope
+import com.intellij.psi.search.SearchScope
+import com.intellij.psi.tree.IElementType
+import com.intellij.util.IncorrectOperationException
+import com.z80asm.plugin.Z80FileType
+import com.z80asm.plugin.navigation.Z80SourceSymbol
+import com.z80asm.plugin.navigation.Z80SymbolResolver
+import com.z80asm.plugin.reference.Z80SymbolReference
+
+internal class Z80SymbolPsi(type: IElementType, text: CharSequence) :
+    LeafPsiElement(type, text), PsiNameIdentifierOwner {
+
+    fun declaration(): Z80SourceSymbol? {
+        if (treeParent == null) return null
+        return Z80SymbolResolver.declarationAt(containingFile, textOffset)
+    }
+
+    override fun getName(): String? = declaration()?.name?.substringAfterLast('.')?.trimStart('@', '!')
+
+    override fun getNameIdentifier(): PsiElement? = takeIf { declaration() != null }
+
+    override fun setName(name: String): PsiElement =
+        throw IncorrectOperationException("Renaming Z80 symbols is not supported")
+
+    override fun getUseScope(): SearchScope =
+        GlobalSearchScope.getScopeRestrictedByFileTypes(GlobalSearchScope.projectScope(project), Z80FileType)
+
+    override fun getReference(): PsiReference? {
+        if (elementType != Z80Tokens.IDENTIFIER || declaration() != null) return null
+        return Z80SymbolReference(this, TextRange.from(0, textLength), text)
+    }
+
+    override fun getReferences(): Array<PsiReference> =
+        reference?.let { arrayOf(it) } ?: PsiReference.EMPTY_ARRAY
+}
