@@ -21,7 +21,7 @@ object Z80RegisterDocs {
         sb.append("</div>")
 
         sb.append("<div class='content'>")
-        sb.append("<p><b>").append(escapeHtml(info.title)).append("</b></p>")
+        sb.append("<h2>").append(escapeHtml(info.title)).append("</h2>")
         sb.append("<p>").append(info.description).append("</p>")
 
         if (info.pair != null) {
@@ -31,7 +31,7 @@ object Z80RegisterDocs {
             sb.append("<p><b>Alternate Shadow Register:</b> <code>").append(info.alternate).append("</code></p>")
         }
         if (info.flagBits != null) {
-            sb.append("<p><b>Flag Bit Mapping (Bit 7 to 0):</b></p>")
+            sb.append("<h3>Flag Bit Mapping (Bit 7 to 0):</h3>")
             sb.append("<p><code>").append(info.flagBits).append("</code></p>")
         }
 

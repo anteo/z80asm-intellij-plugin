@@ -47,62 +47,55 @@ object Z80InstructionDocs {
         sb.append("</div>")
 
         sb.append("<div class='content'>")
-        sb.append("<p><b>").append(escapeHtml(info.title)).append("</b></p>")
+        sb.append("<h2>").append(escapeHtml(info.title)).append("</h2>")
         sb.append("<p>").append(info.description).append("</p>")
 
-        // Flag table
-        sb.append("<p><b>Flags Affected:</b></p>")
-        sb.append("<table style='margin-top: 4px; width: 100%; border: 1px solid #808080;'>")
-        sb.append("<tr style='background-color: #EAECEF;'>")
-        sb.append("<th style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'>S (Sign)</th>")
-        sb.append("<th style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'>Z (Zero)</th>")
-        sb.append("<th style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'>H (Half-Carry)</th>")
-        sb.append("<th style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'>P/V (Parity/Overflow)</th>")
-        sb.append("<th style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'>N (Add/Sub)</th>")
-        sb.append("<th style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'>C (Carry)</th>")
-        sb.append("</tr>")
-        sb.append("<tr>")
-        sb.append("<td style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'><b>").append(info.flags.s).append("</b></td>")
-        sb.append("<td style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'><b>").append(info.flags.z).append("</b></td>")
-        sb.append("<td style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'><b>").append(info.flags.h).append("</b></td>")
-        sb.append("<td style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'><b>").append(info.flags.pv).append("</b></td>")
-        sb.append("<td style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'><b>").append(info.flags.n).append("</b></td>")
-        sb.append("<td style='padding: 3px 6px; border: 1px solid #808080; text-align: center;'><b>").append(info.flags.c).append("</b></td>")
-        sb.append("</tr>")
-        sb.append("</table>")
-        sb.append("<p style='font-size: 85%; color: gray;'>Legend: <code>-</code> Unaffected, <code>↕</code> Modified, <code>0</code> Cleared, <code>1</code> Set, <code>P</code> Parity, <code>V</code> Overflow, <code>?</code> Undefined</p>")
+        sb.append("<h3>Flags Affected:</h3>")
+        sb.append("<table cellspacing='0'><tr>")
+        val flags = listOf(
+            "S (Sign)" to info.flags.s,
+            "Z (Zero)" to info.flags.z,
+            "H (Half-Carry)" to info.flags.h,
+            "P/V (Parity/Overflow)" to info.flags.pv,
+            "N (Add/Sub)" to info.flags.n,
+            "C (Carry)" to info.flags.c
+        )
+        for ((label, _) in flags) {
+            sb.append("<th align='center'>").append(label).append("</th>")
+        }
+        sb.append("</tr><tr>")
+        for ((_, value) in flags) {
+            sb.append("<td align='center'><b>").append(value).append("</b></td>")
+        }
+        sb.append("</tr></table>")
+        sb.append("<p class='legend'>Legend: <code>-</code> Unaffected, <code>↕</code> Modified, <code>0</code> Cleared, <code>1</code> Set, <code>P</code> Parity, <code>V</code> Overflow, <code>?</code> Undefined</p>")
 
-        // Variants, encoding and timing
         if (info.variants.isNotEmpty()) {
-            sb.append("<p><b>Variants, Encoding &amp; Clock Cycles:</b></p>")
-            sb.append("<table style='margin-top: 4px; width: 100%; border: 1px solid #808080;'>")
-            sb.append("<tr>")
-            sb.append("<th style='text-align: left; padding: 2px 4px; border: 1px solid #808080;'>Operand Syntax</th>")
-            sb.append("<th style='text-align: left; padding: 2px 4px; border: 1px solid #808080;'>Encoding</th>")
-            sb.append("<th style='text-align: left; padding: 2px 4px; border: 1px solid #808080;'>T-States (Cycles)</th>")
-            sb.append("<th style='text-align: right; padding: 2px 4px; border: 1px solid #808080;'>Bytes</th>")
+            sb.append("<h3>Variants, Encoding &amp; Clock Cycles:</h3>")
+            sb.append("<table cellspacing='0'><tr>")
+            sb.append("<th>Operand Syntax</th><th>Encoding</th><th>T-States (Cycles)</th><th>Bytes</th>")
             sb.append("</tr>")
             for (v in info.variants) {
                 sb.append("<tr>")
-                sb.append("<td style='padding: 2px 4px;'><code>").append(escapeHtml(v.syntax)).append("</code></td>")
-                sb.append("<td style='padding: 2px 4px;'><code>").append(escapeHtml(v.encoding)).append("</code></td>")
-                sb.append("<td style='padding: 2px 4px;'>").append(escapeHtml(v.timing)).append("</td>")
-                sb.append("<td style='padding: 2px 4px; text-align: right;'>").append(v.bytes).append("</td>")
+                sb.append("<td><code>").append(escapeHtml(v.syntax)).append("</code></td>")
+                sb.append("<td><code>").append(escapeHtml(v.encoding)).append("</code></td>")
+                sb.append("<td>").append(escapeHtml(v.timing)).append("</td>")
+                sb.append("<td align='right'>").append(v.bytes).append("</td>")
                 sb.append("</tr>")
             }
             sb.append("</table>")
-            sb.append("<p style='font-size: 85%; color: gray;'>Encoding legend: uppercase hex = opcode byte, <code>DD/FD</code> = index prefix (<code>IX</code>/<code>IY</code>), lowercase = operand bytes (<code>n</code> 8-bit immediate, <code>nn</code> 16-bit immediate or address, low byte first, <code>d</code> displacement, <code>e</code> relative offset, <code>b</code> bit number 0-7). <code>r</code>, <code>r'</code>, <code>q</code> and <code>s</code> are register, register pair or condition codes: B=0, C=1, D=2, E=3, H=4, L=5, (HL)=6, A=7 and NZ=0, Z=1, NC=2, C=3, PO=4, PE=5, P=6, M=7. <code>/</code> separates alternative byte values, <code>+</code> adds an operand field to that byte. The number of bytes shown is the number of bytes the instruction occupies when assembled.</p>")
+            sb.append("<p class='legend'>Encoding legend: uppercase hex = opcode byte, <code>DD/FD</code> = index prefix (<code>IX</code>/<code>IY</code>), lowercase = operand bytes (<code>n</code> 8-bit immediate, <code>nn</code> 16-bit immediate or address, low byte first, <code>d</code> displacement, <code>e</code> relative offset, <code>b</code> bit number 0-7). <code>r</code>, <code>r'</code>, <code>q</code> and <code>s</code> are register, register pair or condition codes: B=0, C=1, D=2, E=3, H=4, L=5, (HL)=6, A=7 and NZ=0, Z=1, NC=2, C=3, PO=4, PE=5, P=6, M=7. <code>/</code> separates alternative byte values, <code>+</code> adds an operand field to that byte. The number of bytes shown is the number of bytes the instruction occupies when assembled.</p>")
         }
 
         // Example
         if (!info.example.isNullOrEmpty()) {
-            sb.append("<p><b>Example:</b></p>")
+            sb.append("<h3>Example:</h3>")
             sb.append("<pre><code>").append(escapeHtml(info.example)).append("</code></pre>")
         }
 
         // Notes
         if (!info.notes.isNullOrEmpty()) {
-            sb.append("<p><b>Notes:</b> ").append(info.notes).append("</p>")
+            sb.append("<h3>Notes:</h3><p>").append(info.notes).append("</p>")
         }
 
         sb.append("</div>")

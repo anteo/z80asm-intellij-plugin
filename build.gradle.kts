@@ -1,12 +1,12 @@
 plugins {
     id("java")
-    id("org.jetbrains.kotlin.jvm") version "2.2.0"
-    id("org.jetbrains.intellij.platform") version "2.2.0"
+    id("org.jetbrains.kotlin.jvm") version "2.4.0"
+    id("org.jetbrains.intellij.platform") version "2.20.1"
     id("org.jetbrains.grammarkit") version "2022.3.2"
 }
 
 group = "com.z80asm.plugin"
-version = "1.3.1"
+version = "1.3.3-sjasmplus.15"
 
 repositories {
     mavenCentral()
@@ -17,7 +17,9 @@ repositories {
 
 dependencies {
     intellijPlatform {
-        intellijIdeaCommunity("2024.2.4")
+        val localClion = providers.gradleProperty("localClion").orNull
+        if (localClion == null) clion("2026.3") else local(localClion)
+        bundledPlugin("com.intellij.modules.jcef")
         testFramework(org.jetbrains.intellij.platform.gradle.TestFrameworkType.Platform)
         pluginVerifier()
     }
@@ -30,7 +32,7 @@ dependencies {
 }
 
 kotlin {
-    jvmToolchain(17)
+    jvmToolchain(25)
 }
 
 sourceSets {
@@ -46,7 +48,8 @@ intellijPlatform {
         name.set("Z80 Assembler")
         version.set(project.version as? String)
         ideaVersion {
-            sinceBuild = "241"
+            sinceBuild = "263"
+            untilBuild = "263.*"
         }
     }
 }
@@ -57,11 +60,11 @@ tasks {
     }
 
     withType<JavaCompile> {
-        sourceCompatibility = "17"
-        targetCompatibility = "17"
+        sourceCompatibility = "25"
+        targetCompatibility = "25"
     }
     withType<org.jetbrains.kotlin.gradle.tasks.KotlinCompile> {
-        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+        compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_25)
         dependsOn("generateLexer")
     }
 

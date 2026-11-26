@@ -19,12 +19,12 @@ object Z80ConditionCodeDocs {
         sb.append("</div>")
 
         sb.append("<div class='content'>")
-        sb.append("<p><b>").append(escapeHtml(info.title)).append("</b></p>")
+        sb.append("<h2>").append(escapeHtml(info.title)).append("</h2>")
         sb.append("<p>").append(info.description).append("</p>")
         sb.append("<p><b>Condition Test:</b> <code>").append(escapeHtml(info.flagTest)).append("</code></p>")
 
         if (!info.example.isNullOrEmpty()) {
-            sb.append("<p><b>Example:</b></p>")
+            sb.append("<h3>Example:</h3>")
             sb.append("<pre><code>").append(escapeHtml(info.example)).append("</code></pre>")
         }
 

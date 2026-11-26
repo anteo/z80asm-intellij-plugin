@@ -7,6 +7,7 @@
   <name>Z80 Assembler</name>
 
   <depends>com.intellij.modules.platform</depends>
+  <depends>com.intellij.modules.jcef</depends>
 
   <description>
     <![CDATA[

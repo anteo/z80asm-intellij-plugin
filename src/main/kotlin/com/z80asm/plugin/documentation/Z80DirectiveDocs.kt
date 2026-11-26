@@ -22,20 +22,22 @@ object Z80DirectiveDocs {
         sb.append("</div>")
 
         sb.append("<div class='content'>")
-        sb.append("<p><b>").append(escapeHtml(info.title)).append("</b></p>")
+        sb.append("<h2>").append(escapeHtml(info.title)).append("</h2>")
         sb.append("<p>").append(info.description).append("</p>")
 
         if (!info.parameters.isNullOrEmpty()) {
-            sb.append("<p><b>Parameters:</b> ").append(escapeHtml(info.parameters)).append("</p>")
+            sb.append("<h3>Parameters:</h3>")
+            sb.append("<p>").append(escapeHtml(info.parameters)).append("</p>")
         }
 
         if (!info.example.isNullOrEmpty()) {
-            sb.append("<p><b>Example:</b></p>")
+            sb.append("<h3>Example:</h3>")
             sb.append("<pre><code>").append(escapeHtml(info.example)).append("</code></pre>")
         }
 
         if (!info.notes.isNullOrEmpty()) {
-            sb.append("<p><b>Notes:</b> ").append(info.notes).append("</p>")
+            sb.append("<h3>Notes:</h3>")
+            sb.append("<p>").append(info.notes).append("</p>")
         }
 
         sb.append("</div>")

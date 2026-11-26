@@ -84,8 +84,6 @@ object Z80DocumentationLookup {
         }
 
         return """
-            <html>
-            <body style='font-family: sans-serif; padding: 10px;'>
                 <h2>Z80 Documentation &amp; Platform Reference</h2>
                 <p>Welcome to the <b>Z80 Assembly &amp; Platform Reference</b> viewer.</p>
                 <p>Select a <b>Platform</b> and <b>Category</b> from the toolbar above, search for any symbol, or move your caret in any Z80 assembly source file.</p>
@@ -135,8 +133,6 @@ object Z80DocumentationLookup {
                 <ul>
 ${platformList}
                 </ul>
-            </body>
-            </html>
         """.trimIndent()
     }
 }
