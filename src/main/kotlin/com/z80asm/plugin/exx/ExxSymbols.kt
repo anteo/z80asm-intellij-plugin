@@ -50,6 +50,8 @@ internal class ExxSymbols(source: CharSequence) {
                 val head = tokens.getOrNull(declarationIndex) ?: break
                 val next = tokens.getOrNull(declarationIndex + 1)
                 val external = declarationIndex != index
+                val nameIndex = afterResultPrefix(declarationIndex)
+                val name = tokens.getOrNull(nameIndex)
                 when {
                     head.text == "data" && next?.type == ExxTokens.NAME -> {
                         if (external) imports.add(next.text) else global(next, Z80SymbolType.DATA)
@@ -61,22 +63,25 @@ internal class ExxSymbols(source: CharSequence) {
                         index += 2
                         continue
                     }
-                    head.type == ExxTokens.NAME && next?.text == "(" -> {
-                        val close = matchingParen(declarationIndex + 1)
+                    name?.type == ExxTokens.NAME && tokens.getOrNull(nameIndex + 1)?.text == "(" -> {
+                        val close = matchingParen(nameIndex + 1)
                         if (close != null) {
-                            val body = afterSignature(close + 1)
-                            if (external) imports.add(head.text)
+                            val body = afterClobbers(close + 1)
+                            if (external && tokens.getOrNull(body)?.type != ExxTokens.ARROW) {
+                                imports.add(name.text)
+                            }
                             if (!external && tokens.getOrNull(body)?.text == "{") {
-                                global(head, Z80SymbolType.LABEL)
-                                procedureNames.add(head.text)
-                                val scope = Scope(head.offset, source.length, 1)
+                                global(name, Z80SymbolType.LABEL)
+                                procedureNames.add(name.text)
+                                val scope = Scope(name.offset, source.length, 1)
                                 scopes.add(scope)
-                                for (parameter in declarationIndex + 2 until close) {
-                                    val name = tokens[parameter]
-                                    if (name.type != ExxTokens.NAME || tokens[parameter - 1].text !in setOf("(", ",")) continue
+                                for (parameter in nameIndex + 2 until close) {
+                                    val parameterName = tokens[parameter]
+                                    if (parameterName.type != ExxTokens.NAME ||
+                                        tokens[parameter - 1].text !in setOf("(", ",")) continue
                                     val layout = tokens.getOrNull(parameter + 2)?.text
                                         ?.takeIf { tokens[parameter + 1].text == ":" }
-                                    locals.add(Local(declare(name, Z80SymbolType.PARAMETER), scope, layout))
+                                    locals.add(Local(declare(parameterName, Z80SymbolType.PARAMETER), scope, layout))
                                 }
                                 index = body + 1
                                 continue
@@ -174,18 +179,28 @@ internal class ExxSymbols(source: CharSequence) {
         return null
     }
 
-    private fun afterSignature(start: Int): Int {
-        var index = start
-        if (tokens.getOrNull(index)?.type == ExxTokens.ARROW) {
-            index++
-            index = if (tokens.getOrNull(index)?.text == "(") matchingParen(index)?.plus(1) ?: index
-            else (index + 1).coerceAtMost(tokens.size)
+    private fun afterResultPrefix(start: Int): Int {
+        val first = tokens[start]
+        if (first.isResultSlot()) return start + 1
+        if (first.text != "(") return start
+
+        var slot = start + 1
+        while (tokens.getOrNull(slot)?.isResultSlot() == true) {
+            when (tokens.getOrNull(slot + 1)?.text) {
+                ")" -> return slot + 2
+                "," -> slot += 2
+                else -> break
+            }
         }
-        if (tokens.getOrNull(index)?.text == "clobbers" && tokens.getOrNull(index + 1)?.text == "(") {
-            index = matchingParen(index + 1)?.plus(1) ?: index
-        }
-        return index
+        return start
     }
+
+    private fun Token.isResultSlot(): Boolean = type == ExxTokens.REGISTER || type == ExxTokens.FLAG
+
+    private fun afterClobbers(start: Int): Int =
+        if (tokens.getOrNull(start)?.text == "clobbers" && tokens.getOrNull(start + 1)?.text == "(") {
+            matchingParen(start + 1)?.plus(1) ?: start
+        } else start
 
     private fun isStatementStart(index: Int): Boolean =
         tokens[index].newLine || tokens.getOrNull(index - 1)?.text in setOf("{", "}", ";")

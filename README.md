@@ -20,6 +20,15 @@ Developing Z80 assembly code for classic computing platforms requires swift navi
 - **Comments Support:** Single-line comments (`;`) and C-style block comments (`/* ... */`), with native IDE commenting shortcuts (`Ctrl+/` or `Cmd+/`).
 - **Customizable Color Scheme:** Fully configurable color attributes via **Settings / Preferences → Editor → Color Scheme → Z80 Assembly**.
 - **Supported File Types:** `.z80`, `.asm`, `.asm80` (with cross-reference tracking across `.inc`, `.mac`, and `.s` files).
+- **EXX:** `.exx` syntax highlighting and navigation between EXX and Z80 assembly. Procedure results appear before the name, both in definitions and in `extern` declarations.
+
+  ```exx
+  extern (CF, BC) zx__console_newline(cursor → BC, rows → D) clobbers(A, F)
+
+  A read_byte(page → E) {
+      return page
+  }
+  ```
 
 ### 2. Intelligent Code Completion (IntelliSense)
 - **Z80 Mnemonics:** Instant autocompletion for all standard instructions with operand hints and functional descriptions (e.g., `LD dst, src`, `DJNZ offset`, `LDIR`, `EXX`).
