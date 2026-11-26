@@ -1,5 +1,6 @@
 package com.z80asm.plugin.psi
 
+import com.intellij.navigation.ItemPresentation
 import com.intellij.openapi.util.TextRange
 import com.intellij.psi.PsiElement
 import com.intellij.psi.PsiNameIdentifierOwner
@@ -14,6 +15,7 @@ import com.z80asm.plugin.exx.ExxFileType
 import com.z80asm.plugin.exx.ExxTokens
 import com.z80asm.plugin.navigation.Z80SourceSymbol
 import com.z80asm.plugin.navigation.Z80SymbolResolver
+import com.z80asm.plugin.navigation.sourceSymbolPresentation
 import com.z80asm.plugin.reference.Z80SymbolReference
 
 internal class Z80SymbolPsi(type: IElementType, text: CharSequence) :
@@ -25,6 +27,9 @@ internal class Z80SymbolPsi(type: IElementType, text: CharSequence) :
     }
 
     override fun getName(): String? = declaration()?.name?.substringAfterLast('.')?.trimStart('@', '!')
+
+    override fun getPresentation(): ItemPresentation? =
+        name?.let { sourceSymbolPresentation(containingFile, textOffset, it) }
 
     override fun getNameIdentifier(): PsiElement? = takeIf { declaration() != null }
 

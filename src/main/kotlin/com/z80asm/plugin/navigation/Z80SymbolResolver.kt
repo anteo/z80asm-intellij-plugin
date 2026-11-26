@@ -1,5 +1,6 @@
 package com.z80asm.plugin.navigation
 
+import com.intellij.navigation.ItemPresentation
 import com.intellij.openapi.fileEditor.OpenFileDescriptor
 import com.intellij.openapi.progress.ProgressManager
 import com.intellij.openapi.project.DumbService
@@ -385,6 +386,7 @@ object Z80SymbolResolver {
         override fun getParent(): PsiElement = file
         override fun getContainingFile(): PsiFile = file
         override fun getName(): String = symbolName
+        override fun getPresentation(): ItemPresentation = sourceSymbolPresentation(file, offset, symbolName)
         override fun getTextOffset(): Int = offset
         override fun getTextRange(): TextRange = TextRange.from(offset, 0)
         override fun isValid(): Boolean = file.isValid
