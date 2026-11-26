@@ -44,6 +44,7 @@
     <!-- Comments -->
     <lang.commenter language="Z80"
                     implementationClass="com.z80asm.plugin.Z80Commenter"/>
+    <enterHandlerDelegate implementation="com.z80asm.plugin.Z80CommentEnterHandler"/>
 
     <!-- Syntax Highlighting -->
     <lang.syntaxHighlighterFactory language="Z80"
