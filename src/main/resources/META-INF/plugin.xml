@@ -96,9 +96,4 @@
                          displayName="Z80 Assembly"/>
   </extensions>
 
-  <projectListeners>
-    <listener class="com.z80asm.plugin.documentation.Z80DocumentationAutoOpener"
-              topic="com.intellij.openapi.fileEditor.FileEditorManagerListener"/>
-  </projectListeners>
-
 </idea-plugin>
