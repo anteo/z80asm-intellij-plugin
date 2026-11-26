@@ -59,6 +59,8 @@
     <!-- Documentation Provider -->
     <lang.documentationProvider language="Z80"
                                 implementationClass="com.z80asm.plugin.documentation.Z80DocumentationProvider"/>
+    <platform.backend.documentation.inlineDocumentationProvider
+        implementation="com.z80asm.plugin.documentation.Z80InlineDocumentationProvider"/>
 
     <!-- Go To Definition / Declaration Navigation -->
     <gotoDeclarationHandler implementation="com.z80asm.plugin.navigation.Z80GotoDeclarationHandler"/>
