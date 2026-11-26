@@ -4,6 +4,7 @@ import com.intellij.codeInsight.navigation.actions.GotoDeclarationHandler
 import com.intellij.openapi.editor.Editor
 import com.intellij.psi.PsiElement
 import com.z80asm.plugin.Z80Language
+import com.z80asm.plugin.exx.ExxLanguage
 import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
@@ -17,7 +18,7 @@ class Z80GotoDeclarationHandler : GotoDeclarationHandler {
         if (sourceElement == null) return null
         val project = sourceElement.project
         val file = sourceElement.containingFile ?: return null
-        if (file.language != Z80Language) return null
+        if (file.language != Z80Language && file.language != ExxLanguage) return null
 
         val node = sourceElement.node ?: return null
         val type = node.elementType
@@ -32,7 +33,8 @@ class Z80GotoDeclarationHandler : GotoDeclarationHandler {
 
         // 2. Ignore non-symbol elements
         if (type == Z80Tokens.COMMENT || type == Z80Tokens.BLOCK_COMMENT ||
-            type == Z80Tokens.WHITESPACE || type == Z80Tokens.NEWLINE
+            type == Z80Tokens.WHITESPACE || type == Z80Tokens.NEWLINE ||
+            (file.language == ExxLanguage && sourceElement !is Z80SymbolPsi)
         ) {
             return null
         }
@@ -43,7 +45,10 @@ class Z80GotoDeclarationHandler : GotoDeclarationHandler {
         if (symbolName.isEmpty()) return null
 
         // Let the IDE's Declaration or Usages action take over on a declaration.
-        if ((sourceElement as? Z80SymbolPsi)?.declaration() != null) return null
+        val declaration = (sourceElement as? Z80SymbolPsi)?.declaration()
+        if (declaration != null) {
+            return Z80SymbolResolver.sourceForGenerated(file, declaration.name)?.let { arrayOf(it.element) }
+        }
         val targets = Z80SymbolResolver.findDefinitions(project, file, symbolName, sourceElement.textOffset)
         if (targets.isNotEmpty()) {
             return targets.toTypedArray()

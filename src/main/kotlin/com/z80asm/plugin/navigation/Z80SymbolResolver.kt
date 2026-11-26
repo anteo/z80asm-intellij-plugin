@@ -27,6 +27,9 @@ import com.intellij.psi.search.PsiSearchHelper
 import com.intellij.psi.search.UsageSearchContext
 import com.z80asm.plugin.Z80FileType
 import com.z80asm.plugin.Z80Language
+import com.z80asm.plugin.exx.ExxFileType
+import com.z80asm.plugin.exx.ExxLanguage
+import com.z80asm.plugin.exx.ExxSymbols
 import com.z80asm.plugin.settings.Z80ProjectSettings
 import java.io.File
 import java.util.regex.Pattern
@@ -58,10 +61,16 @@ object Z80SymbolResolver {
     private val SOURCE_EXTENSIONS = setOf("z80", "asm", "asm80", "inc", "mac", "s")
 
     private val SOURCE_SYMBOLS_KEY = Key.create<CachedValue<Z80SourceSymbols>>("z80asm.source.symbols")
+    private val EXX_SYMBOLS_KEY = Key.create<CachedValue<ExxSymbols>>("z80asm.exx.symbols")
 
     private fun sourceSymbols(file: PsiFile): Z80SourceSymbols =
         CachedValuesManager.getManager(file.project).getCachedValue(file, SOURCE_SYMBOLS_KEY, {
             CachedValueProvider.Result.create(Z80SourceSymbols(file.viewProvider.contents), file)
+        }, false)
+
+    private fun exxSymbols(file: PsiFile): ExxSymbols =
+        CachedValuesManager.getManager(file.project).getCachedValue(file, EXX_SYMBOLS_KEY, {
+            CachedValueProvider.Result.create(ExxSymbols(file.viewProvider.contents), file)
         }, false)
 
     fun findDefinitions(
@@ -81,8 +90,13 @@ object Z80SymbolResolver {
         val cleanName = normalizeSymbolName(symbolName)
         if (cleanName.isEmpty()) return@runReadActionSafely emptyList()
 
+        if (currentFile?.language == ExxLanguage) {
+            return@runReadActionSafely findFromExx(project, currentFile, cleanName, offset)
+        }
+
         if (currentFile != null && sourceSymbols(currentFile).imports(cleanName)) {
             return@runReadActionSafely findPublicDefinitions(project, cleanName)
+                .ifEmpty { findExxDefinitions(project, listOf(cleanName)) }
         }
 
         if ('/' in cleanName || cleanName.substringAfterLast('.', "").lowercase() in SOURCE_EXTENSIONS) {
@@ -104,17 +118,60 @@ object Z80SymbolResolver {
 
         val fallback = projectResolutionContext(project)
         val fallbackNames = lookupNames(fallback, currentFile, cleanName, offset)
-        findMatches(fallback, currentFile, (names + fallbackNames).distinct())
+        val allNames = (names + fallbackNames).distinct()
+        findMatches(fallback, currentFile, allNames).ifEmpty {
+            if (currentFile != null && offset != null && sourceSymbols(currentFile).isLocalLabel(cleanName)) {
+                emptyList()
+            } else {
+                findExxDefinitions(project, allNames)
+            }
+        }
+    }
+
+    private fun findFromExx(project: Project, file: PsiFile, name: String, offset: Int?): List<Z80SymbolDefinition> {
+        val source = exxSymbols(file)
+        val lookup = if (offset == null) name else {
+            source.localDefinitions(name, offset).takeIf { it.isNotEmpty() }?.let { locals ->
+                return locals.map { toDefinition(file, it, it.name) }
+            }
+            if (source.isLocalReference(name, offset)) return emptyList()
+            source.referenceName(name, offset) ?: return emptyList()
+        }
+        source.globalDefinitions(lookup).takeIf { it.isNotEmpty() }?.let { globals ->
+            return globals.map { toDefinition(file, it, it.name) }
+        }
+        if (source.imports(lookup)) {
+            findPublicDefinitions(project, lookup).takeIf { it.isNotEmpty() }?.let { return it }
+        } else if (offset != null && lookup != name) {
+            findExxDefinitions(project, listOf(lookup)).takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        return findSymbolDefinitions(project, null, lookup)
     }
 
     private fun findPublicDefinitions(project: Project, name: String): List<Z80SymbolDefinition> {
+        return findCandidates(project, name, ::isZ80VirtualFile).flatMap { file ->
+            sourceSymbols(file).exportedDefinitions(name).map { toDefinition(file, it, name) }
+        }.distinctBy { it.element.containingFile to it.offset }
+    }
+
+    private fun findExxDefinitions(project: Project, names: List<String>): List<Z80SymbolDefinition> {
+        for (name in names) {
+            val matches = findCandidates(project, name.substringAfterLast('.')) { it.fileType == ExxFileType }
+                .flatMap { file -> exxSymbols(file).globalDefinitions(name).map { toDefinition(file, it, name) } }
+            if (matches.isNotEmpty()) return matches
+        }
+        return emptyList()
+    }
+
+    private fun findCandidates(project: Project, name: String, accepts: (VirtualFile) -> Boolean): List<PsiFile> {
+        if (name.isEmpty()) return emptyList()
         if (DumbService.isDumb(project)) return emptyList()
         val candidates = mutableSetOf<VirtualFile>()
         try {
             PsiSearchHelper.getInstance(project).processCandidateFilesForText(
                 GlobalSearchScope.projectScope(project), UsageSearchContext.IN_CODE, true, name
             ) { file ->
-                if (isZ80VirtualFile(file)) candidates.add(file)
+                if (accepts(file)) candidates.add(file)
                 true
             }
         } catch (_: IndexNotReadyException) {
@@ -122,14 +179,14 @@ object Z80SymbolResolver {
         }
 
         val manager = PsiManager.getInstance(project)
-        return candidates.sortedBy { it.path }.flatMap { virtualFile ->
+        return candidates.sortedBy { it.path }.mapNotNull { virtualFile ->
             ProgressManager.checkCanceled()
-            val file = manager.findFile(virtualFile) ?: return@flatMap emptyList()
-            sourceSymbols(file).exportedDefinitions(name).map { toDefinition(file, it, name) }
+            manager.findFile(virtualFile)
         }
     }
 
     internal fun declarationAt(file: PsiFile, offset: Int): Z80SourceSymbol? {
+        if (file.language == ExxLanguage) return exxSymbols(file).declarationAt(offset)
         val source = sourceSymbols(file)
         source.definitionAt(offset)?.let { return it }
         val call = source.macroCallAt(offset) ?: return null
@@ -231,8 +288,9 @@ object Z80SymbolResolver {
             val exact = matches.filter { it.name == name }
             val candidates = exact.ifEmpty { matches }
             val local = candidates.filter { it.file == file }
-            return local.ifEmpty { candidates }.distinctBy { it.file to it.symbol.offset }
+            return local.ifEmpty { candidates }
                 .map { toDefinition(it.file, it.symbol, it.name) }
+                .distinctBy { it.element.containingFile to it.offset }
         }
         return emptyList()
     }
@@ -285,6 +343,9 @@ object Z80SymbolResolver {
     }
 
     fun getAllDefinitionsInFile(file: PsiFile): List<Z80SymbolDefinition> {
+        if (file.language == ExxLanguage) {
+            return exxSymbols(file).globals().map { toDefinition(file, it, it.name) }
+        }
         if (file.language != Z80Language && file.virtualFile?.let(::isZ80VirtualFile) != true) {
             return emptyList()
         }
@@ -294,11 +355,25 @@ object Z80SymbolResolver {
     }
 
     private fun toDefinition(file: PsiFile, symbol: Z80SourceSymbol, name: String): Z80SymbolDefinition {
-        val element = if (file.language == Z80Language) file.findElementAt(symbol.offset) else null
+        if (file.language != ExxLanguage) sourceForGenerated(file, symbol.name)?.let { return it }
+        val element = if (file.language == Z80Language || file.language == ExxLanguage) file.findElementAt(symbol.offset) else null
         val target = element ?: SourceDefinitionTarget(file, symbol.offset, symbol.name)
         val description = "${symbol.type.name.lowercase().replaceFirstChar { it.uppercase() }} '$name'"
         return Z80SymbolDefinition(name, symbol.type, target, symbol.offset, description)
     }
+
+    internal fun sourceForGenerated(file: PsiFile, name: String): Z80SymbolDefinition? {
+        if (!file.viewProvider.contents.startsWith("; Generated by EXX.")) return null
+        val procedure = GENERATED_LABEL.matchEntire(name)?.groupValues?.get(1)
+        val candidates = findExxDefinitions(file.project, listOf(procedure ?: name)).filter {
+            procedure == null || exxSymbols(it.element.containingFile).isProcedure(procedure)
+        }
+        val stem = file.name.substringBeforeLast('.')
+        return candidates.filter { it.element.containingFile.name.substringBeforeLast('.') == stem }
+            .singleOrNull() ?: candidates.singleOrNull()
+    }
+
+    private val GENERATED_LABEL = Regex("""exx__(.+)_\d+""")
 
     // Include files can belong to another language in CLion. Keep the original file
     // association and still navigate to the symbol's offset in that file.

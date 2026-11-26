@@ -6,11 +6,13 @@ import com.intellij.lang.findUsages.FindUsagesProvider
 import com.intellij.psi.PsiElement
 import com.intellij.psi.tree.TokenSet
 import com.z80asm.plugin.Z80SimpleLexer
+import com.z80asm.plugin.exx.ExxLexer
+import com.z80asm.plugin.exx.ExxTokens
 import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
-class Z80FindUsagesProvider : FindUsagesProvider {
-    override fun getWordsScanner() = object : DefaultWordsScanner(
+open class Z80FindUsagesProvider : FindUsagesProvider {
+    override fun getWordsScanner(): DefaultWordsScanner = object : DefaultWordsScanner(
         Z80SimpleLexer(),
         TokenSet.create(Z80Tokens.IDENTIFIER, Z80Tokens.LABEL, Z80Tokens.REGISTER,
             Z80Tokens.INSTRUCTION, Z80Tokens.DIRECTIVE),
@@ -33,6 +35,18 @@ class Z80FindUsagesProvider : FindUsagesProvider {
 
     override fun getNodeText(element: PsiElement, useFullName: Boolean): String =
         if (useFullName) getDescriptiveName(element) else (element as? Z80SymbolPsi)?.name ?: element.text
+}
+
+class ExxFindUsagesProvider : Z80FindUsagesProvider() {
+    override fun getWordsScanner() = object : DefaultWordsScanner(
+        ExxLexer(),
+        TokenSet.create(ExxTokens.NAME, Z80Tokens.IDENTIFIER, Z80Tokens.LABEL,
+            Z80Tokens.REGISTER, Z80Tokens.INSTRUCTION, Z80Tokens.DIRECTIVE),
+        ExxTokens.COMMENTS,
+        ExxTokens.STRINGS
+    ) {
+        override fun getVersion(): Int = 1
+    }
 }
 
 class Z80TargetElementEvaluator : TargetElementEvaluatorEx2() {

@@ -10,6 +10,7 @@ enum class Z80SymbolType {
     FIELD,
     MODULE,
     STRUCT,
+    PARAMETER,
     FILE
 }
 

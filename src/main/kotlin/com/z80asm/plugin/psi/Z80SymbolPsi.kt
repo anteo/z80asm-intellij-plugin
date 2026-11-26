@@ -10,6 +10,8 @@ import com.intellij.psi.search.SearchScope
 import com.intellij.psi.tree.IElementType
 import com.intellij.util.IncorrectOperationException
 import com.z80asm.plugin.Z80FileType
+import com.z80asm.plugin.exx.ExxFileType
+import com.z80asm.plugin.exx.ExxTokens
 import com.z80asm.plugin.navigation.Z80SourceSymbol
 import com.z80asm.plugin.navigation.Z80SymbolResolver
 import com.z80asm.plugin.reference.Z80SymbolReference
@@ -30,10 +32,11 @@ internal class Z80SymbolPsi(type: IElementType, text: CharSequence) :
         throw IncorrectOperationException("Renaming Z80 symbols is not supported")
 
     override fun getUseScope(): SearchScope =
-        GlobalSearchScope.getScopeRestrictedByFileTypes(GlobalSearchScope.projectScope(project), Z80FileType)
+        GlobalSearchScope.getScopeRestrictedByFileTypes(GlobalSearchScope.projectScope(project), Z80FileType, ExxFileType)
 
     override fun getReference(): PsiReference? {
-        if (elementType != Z80Tokens.IDENTIFIER || declaration() != null) return null
+        if (elementType != Z80Tokens.IDENTIFIER && elementType != ExxTokens.NAME) return null
+        if (declaration() != null) return null
         return Z80SymbolReference(this, TextRange.from(0, textLength), text)
     }
 

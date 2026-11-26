@@ -78,7 +78,11 @@
     <gotoDeclarationHandler implementation="com.z80asm.plugin.navigation.Z80GotoDeclarationHandler"/>
     <lang.findUsagesProvider language="Z80"
                             implementationClass="com.z80asm.plugin.navigation.Z80FindUsagesProvider"/>
+    <lang.findUsagesProvider language="EXX"
+                            implementationClass="com.z80asm.plugin.navigation.ExxFindUsagesProvider"/>
     <targetElementEvaluator language="Z80"
+                            implementationClass="com.z80asm.plugin.navigation.Z80TargetElementEvaluator"/>
+    <targetElementEvaluator language="EXX"
                             implementationClass="com.z80asm.plugin.navigation.Z80TargetElementEvaluator"/>
 
     <!-- Reference Contributor -->
