@@ -20,8 +20,7 @@ internal object ExxSyntaxHighlighter : SyntaxHighlighterBase() {
     override fun getTokenHighlights(tokenType: IElementType): Array<TextAttributesKey> = when (tokenType) {
         ExxTokens.KEYWORD -> arrayOf(Colors.KEYWORD)
         ExxTokens.TYPE -> arrayOf(Colors.CLASS_NAME)
-        ExxTokens.REGISTER -> arrayOf(Z80SyntaxHighlighter.REGISTER)
-        ExxTokens.FLAG -> arrayOf(Colors.CONSTANT)
+        ExxTokens.REGISTER, ExxTokens.FLAG -> arrayOf(Z80SyntaxHighlighter.REGISTER)
         ExxTokens.ARROW -> arrayOf(Colors.OPERATION_SIGN)
         ExxTokens.NUMBER -> arrayOf(Colors.NUMBER)
         ExxTokens.LINE_COMMENT -> arrayOf(Colors.LINE_COMMENT)

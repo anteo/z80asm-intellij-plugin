@@ -15,7 +15,7 @@ object Z80ColorSettingsPage : ColorSettingsPage {
 
     private val DESCRIPTORS: Array<AttributesDescriptor> = arrayOf(
         AttributesDescriptor("Instruction", Z80SyntaxHighlighter.INSTRUCTION),
-        AttributesDescriptor("Register", Z80SyntaxHighlighter.REGISTER),
+        AttributesDescriptor("Registers and Flags", Z80SyntaxHighlighter.REGISTER),
         AttributesDescriptor("Directive", Z80SyntaxHighlighter.DIRECTIVE),
         AttributesDescriptor("Label", Z80SyntaxHighlighter.LABEL),
         AttributesDescriptor("Number", Z80SyntaxHighlighter.NUMBER),

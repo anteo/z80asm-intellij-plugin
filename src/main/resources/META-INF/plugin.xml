@@ -63,6 +63,11 @@
 
     <!-- Color Settings -->
     <colorSettingsPage implementation="com.z80asm.plugin.Z80ColorSettingsPage"/>
+    <additionalTextAttributes scheme="Default" file="colorSchemes/Z80AsmLight.xml"/>
+    <additionalTextAttributes scheme="Islands Light" file="colorSchemes/Z80AsmLight.xml"/>
+    <additionalTextAttributes scheme="Dark" file="colorSchemes/Z80AsmDark.xml"/>
+    <additionalTextAttributes scheme="Darcula" file="colorSchemes/Z80AsmDark.xml"/>
+    <additionalTextAttributes scheme="Islands Dark" file="colorSchemes/Z80AsmDark.xml"/>
 
     <!-- Code Completion -->
     <completion.contributor language="Z80"

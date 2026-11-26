@@ -17,7 +17,7 @@ object Z80SyntaxHighlighter : SyntaxHighlighterBase() {
         "Z80_INSTRUCTION", DefaultLanguageHighlighterColors.KEYWORD
     )
     val REGISTER: TextAttributesKey = TextAttributesKey.createTextAttributesKey(
-        "Z80_REGISTER", DefaultLanguageHighlighterColors.KEYWORD
+        "Z80_REGISTER", DefaultLanguageHighlighterColors.INSTANCE_FIELD
     )
     val DIRECTIVE: TextAttributesKey = TextAttributesKey.createTextAttributesKey(
         "Z80_DIRECTIVE", DefaultLanguageHighlighterColors.KEYWORD
