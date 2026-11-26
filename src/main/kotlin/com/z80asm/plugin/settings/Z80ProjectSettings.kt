@@ -21,7 +21,7 @@ class Z80ProjectSettings(private val project: Project) : PersistentStateComponen
         var mainFilePath: String = ""
         var targetPlatform: String = "core"
         var z80asmPath: String = "z80asm"
-        var showGutterAddresses: Boolean = true
+        var showGutterAddresses: Boolean = false
     }
 
     private var myState = State()

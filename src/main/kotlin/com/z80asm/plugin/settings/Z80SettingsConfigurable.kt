@@ -115,7 +115,7 @@ class Z80SettingsConfigurable(private val project: Project) : SearchableConfigur
         if (currentZ80asm != enteredZ80asm) return true
 
         val currentGutter = settings.showGutterAddresses
-        val enteredGutter = showGutterAddressesCheckBox?.isSelected ?: true
+        val enteredGutter = showGutterAddressesCheckBox?.isSelected ?: currentGutter
         return currentGutter != enteredGutter
     }
 
@@ -130,8 +130,9 @@ class Z80SettingsConfigurable(private val project: Project) : SearchableConfigur
         val enteredZ80asm = z80asmPathField?.text?.trim() ?: "z80asm"
         settings.z80asmPath = if (enteredZ80asm.isEmpty()) "z80asm" else enteredZ80asm
 
-        val gutterChanged = (settings.showGutterAddresses != (showGutterAddressesCheckBox?.isSelected ?: true))
-        settings.showGutterAddresses = showGutterAddressesCheckBox?.isSelected ?: true
+        val showGutterAddresses = showGutterAddressesCheckBox?.isSelected ?: settings.showGutterAddresses
+        val gutterChanged = settings.showGutterAddresses != showGutterAddresses
+        settings.showGutterAddresses = showGutterAddresses
 
         val cacheService = com.z80asm.plugin.assembler.Z80AddressCacheService.getInstance(project)
         cacheService.scheduleRefresh(0, forceRestartDaemon = true)

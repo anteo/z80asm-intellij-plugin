@@ -13,7 +13,9 @@ import com.intellij.openapi.fileEditor.FileDocumentManagerListener
 import com.intellij.openapi.fileEditor.FileEditorManager
 import com.intellij.openapi.fileEditor.FileEditorManagerEvent
 import com.intellij.openapi.fileEditor.FileEditorManagerListener
+import com.intellij.openapi.project.DumbService
 import com.intellij.openapi.project.Project
+import com.intellij.openapi.util.Computable
 import com.intellij.openapi.vfs.LocalFileSystem
 import com.intellij.openapi.vfs.VfsUtilCore
 import com.intellij.openapi.vfs.VirtualFile
@@ -152,9 +154,15 @@ class Z80AddressCacheService(private val project: Project) : Disposable {
     fun scheduleRefresh(preferredVirtualFile: VirtualFile?, delayMs: Long = 300, forceRestartDaemon: Boolean = false) {
         synchronized(scheduleLock) {
             scheduledTask?.cancel(false)
-            scheduledTask = AppExecutorUtil.getAppScheduledExecutorService().schedule({
-                runAssembly(preferredVirtualFile, forceRestartDaemon)
-            }, delayMs, TimeUnit.MILLISECONDS)
+            scheduledTask = if (Z80ProjectSettings.getInstance(project).showGutterAddresses) {
+                AppExecutorUtil.getAppScheduledExecutorService().schedule({
+                    if (!project.isDisposed && Z80ProjectSettings.getInstance(project).showGutterAddresses) {
+                        runAssembly(preferredVirtualFile, forceRestartDaemon)
+                    }
+                }, delayMs, TimeUnit.MILLISECONDS)
+            } else {
+                null
+            }
         }
     }
 
@@ -233,7 +241,9 @@ class Z80AddressCacheService(private val project: Project) : Disposable {
             val tempPath = Files.createTempDirectory("z80asm_workspace")
             tempDir = tempPath.toFile()
 
-            val projectFiles = Z80SymbolResolver.getAllProjectZ80VirtualFiles(project)
+            val projectFiles = DumbService.getInstance(project).runReadActionInSmartMode(Computable {
+                Z80SymbolResolver.getAllProjectZ80VirtualFiles(project)
+            })
             val allFiles = if (projectFiles.contains(mainVf)) projectFiles else (projectFiles + mainVf)
 
             var tempMainFile: File? = null
