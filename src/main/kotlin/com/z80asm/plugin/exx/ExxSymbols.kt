@@ -140,7 +140,8 @@ internal class ExxSymbols(source: CharSequence) {
     fun isMemberReference(offset: Int): Boolean {
         if (literalFields.containsKey(offset)) return true
         val index = tokens.binarySearchBy(offset) { it.offset }
-        return tokens.getOrNull(index - 1)?.text in setOf(".", "->")
+        return tokens.getOrNull(index)?.isMemberName() == true &&
+            tokens.getOrNull(index - 1)?.text in setOf(".", "->")
     }
     fun abiPaths(): Map<Int, String> = paths
     fun memberType(offset: Int): String? = memberTypes[offset]
@@ -179,6 +180,7 @@ internal class ExxSymbols(source: CharSequence) {
     fun referenceName(name: String, offset: Int): String? {
         literalFields[offset]?.let { return it }
         if (assembly.any { it.range.containsOffset(offset) }) return name
+        if (name.endsWith('\'')) return null
         val index = tokens.binarySearchBy(offset) { it.offset }
         val access = qualifiedEndingAt(index) ?: return name
         if (tokens.getOrNull(access.start - 1)?.text == "->") {
@@ -298,7 +300,8 @@ internal class ExxSymbols(source: CharSequence) {
     private fun Token.isName(): Boolean = type == ExxTokens.NAME || type == ExxTokens.CONTEXTUAL_KEYWORD
 
     private fun Token.isMemberName(): Boolean =
-        isName() || type == ExxTokens.REGISTER || type == ExxTokens.FLAG || type == ExxTokens.TYPE
+        isName() || (type == ExxTokens.REGISTER && !text.endsWith('\'')) ||
+            type == ExxTokens.FLAG || type == ExxTokens.TYPE
 
     private fun qualifiedAt(start: Int): Name? {
         val first = tokens.getOrNull(start)?.takeIf { it.isMemberName() } ?: return null

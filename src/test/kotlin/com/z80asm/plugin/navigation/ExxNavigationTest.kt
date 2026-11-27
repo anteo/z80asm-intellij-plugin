@@ -1,14 +1,61 @@
 package com.z80asm.plugin.navigation
 
 import com.intellij.psi.PsiFile
+import com.intellij.psi.TokenType
 import com.intellij.psi.search.LocalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.z80asm.plugin.exx.ExxSymbols
 import com.z80asm.plugin.exx.ExxTokens
 import com.z80asm.plugin.psi.Z80SymbolPsi
+import com.z80asm.plugin.psi.Z80Tokens
 
 class ExxNavigationTest : BasePlatformTestCase() {
+    fun testShadowPairsAreRegisterTokensInAbiAndExpressions() {
+        val file = myFixture.addFileToProject("shadow.exx", """
+            extern HL' read_single(bank → AF') clobbers(BC')
+            extern (DE', HL') read(bank → AF') clobbers(BC')
+            const HL_ALT = 1
+
+            (DE', HL') probe(bank → AF') clobbers(BC') {
+                shadow → AF'
+                return read(AF')
+            }
+
+            AF' save(value → AF) clobbers(AF) {
+                asm(value) → AF' clobbers(AF) { ex af,af' }
+            }
+
+            AF restore(value → AF') clobbers(AF') {
+                asm(AF') → AF clobbers(AF') { ex af,af' }
+            }
+
+            A mask() { return HL_ALT }
+        """.trimIndent())
+
+        for (pair in Regex("""(?:AF|BC|DE|HL)'""").findAll(file.text)) {
+            val token = file.findElementAt(pair.range.last)!!
+            assertEquals(pair.value, token.text)
+            assertEquals(ExxTokens.REGISTER, token.node.elementType)
+            assertNull(token.reference)
+        }
+        assertEquals(Z80Tokens.REGISTER, target(file, "ex af,af'", "af'").node.elementType)
+        assertTrue(Z80SymbolResolver.isExxExternal(file, file.text.indexOf("read_single(")))
+        for (name in listOf("probe", "save", "restore")) {
+            assertNotNull((target(file, "$name(") as Z80SymbolPsi).declaration())
+        }
+        assertNotNull((target(file, "shadow →") as Z80SymbolPsi).declaration())
+        assertEquals(ExxTokens.NAME, target(file, "HL_ALT =").node.elementType)
+        assertEquals(listOf(target(file, "HL_ALT =")), targets(file, "return HL_ALT", "HL_ALT"))
+    }
+
+    fun testApostropheIsInvalidOutsideShadowPairTokens() {
+        val file = myFixture.addFileToProject("invalid.exx", "label' IX' HL'foo af' AF '")
+        for (offset in file.text.indices.filter { file.text[it] == '\'' }) {
+            assertEquals(TokenType.BAD_CHARACTER, file.findElementAt(offset)?.node?.elementType)
+        }
+    }
+
     fun testAbiImportsStackFieldsAndOutgoingLiterals() {
         val layouts = myFixture.addFileToProject("abi/types/layouts.abi", """
             struct POINT { lo: u8 }

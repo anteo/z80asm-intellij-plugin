@@ -81,6 +81,7 @@ class ExxLexer : LexerBase() {
             matcher.start("block") >= 0 -> ExxTokens.BLOCK_COMMENT
             matcher.start("string") >= 0 -> ExxTokens.STRING
             matcher.start("number") >= 0 -> ExxTokens.NUMBER
+            matcher.start("shadowPair") >= 0 -> ExxTokens.REGISTER
             matcher.start("name") >= 0 -> nameType(matcher.group())
             else -> when (matcher.group()) {
                 "{", "}", ";" -> when {
@@ -144,16 +145,14 @@ class ExxLexer : LexerBase() {
         val KEYWORDS = setOf("extern", "clobbers", "keep", "if", "else", "do",
             "while", "repeat", "break", "goto", "return", "true", "false", "origin")
         val DECLARATION_WORDS = setOf("data", "field", "struct", "layout", "const")
-        val FLAGS = withAlternates("CF", "Z", "S", "PV", "HF", "N")
-        val REGISTERS = withAlternates("A", "F", "B", "C", "D", "E", "H", "L", "AF", "BC", "DE", "HL") +
-            setOf("IX", "IY", "SP")
-
-        fun withAlternates(vararg names: String) = names.flatMap { listOf(it, "${it}_ALT") }.toSet()
+        val FLAGS = setOf("CF", "Z", "S", "PV", "HF", "N")
+        val REGISTERS = setOf("A", "F", "B", "C", "D", "E", "H", "L", "AF", "BC", "DE", "HL", "IX", "IY", "SP")
 
         val TRIVIA: Pattern = Pattern.compile("""(?:\s+|//[^\r\n]*|/\*[\s\S]*?\*/)*""")
         val TOKEN: Pattern = Pattern.compile(
             """(?<space>[ \t\u000b\f\r\n]+)|(?<line>//[^\r\n]*)|(?<block>/\*[\s\S]*?(?:\*/|\z))""" +
                 """|(?<string>"(?:[^"\\\r\n]|\\["\\])*"?)""" +
+                """|(?<shadowPair>(?:AF|BC|DE|HL)'(?![A-Za-z_0-9]))""" +
                 """|(?<name>[A-Za-z_][A-Za-z_0-9]*)""" +
                 """|(?<number>0[xX][0-9a-fA-F]+|0[bB][01]+|[0-9]+)""" +
                 """|<<=|>>=|<<|>>|->|→|\+\+|--|\|\||&&|==|!=|<=|>=|[&|^+\-]=|[(){}\[\]*:;,!+\-.^<>=&|~$]"""
