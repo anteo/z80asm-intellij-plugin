@@ -59,6 +59,7 @@ internal class Z80SourceSymbols(text: CharSequence) {
         val modules = mutableListOf<String>()
         var module = ""
         var structure: String? = null
+        var defvars = false
         var macro: Macro? = null
         forEachLine(text) { line ->
             val first = line.first()
@@ -74,6 +75,12 @@ internal class Z80SourceSymbols(text: CharSequence) {
                     } else {
                         currentMacro.readExport(line)
                     }
+                }
+                defvars -> {
+                    if (first.isName() && second?.text?.lowercase() in DEFVARS_FIELDS) {
+                        symbols.add(Z80SourceSymbol(first.name, Z80SymbolType.FIELD, first.offset, module))
+                    }
+                    if (line.any { it.text == "}" }) defvars = false
                 }
                 structure != null -> {
                     if (directive == "ends" && first.type == Z80Tokens.DIRECTIVE) {
@@ -100,6 +107,9 @@ internal class Z80SourceSymbols(text: CharSequence) {
                 directive == "struct" && first.type == Z80Tokens.DIRECTIVE && second?.isName() == true -> {
                     structure = second.name
                     symbols.add(Z80SourceSymbol(second.name, Z80SymbolType.STRUCT, second.offset, module))
+                }
+                directive == "defvars" && first.type == Z80Tokens.DIRECTIVE -> {
+                    defvars = line.any { it.text == "{" } && line.none { it.text == "}" }
                 }
                 directive == "macro" && first.type == Z80Tokens.DIRECTIVE && second?.isName() == true -> {
                     symbols.add(Z80SourceSymbol(second.name, Z80SymbolType.MACRO, second.offset, ""))
@@ -208,6 +218,7 @@ internal class Z80SourceSymbols(text: CharSequence) {
         val EQUATES = setOf("equ", "equs", "defc", "set")
         val DATA = setOf("db", "dw", "ds", "defb", "defw", "defm", "defc")
         val LINKAGE_DIRECTIVES = setOf("public", "extern", "global")
+        val DEFVARS_FIELDS = setOf("ds.b", "ds.w", "ds.p", "ds.q", "ds.l")
 
         fun ordinarySymbol(first: Token, second: Token?): Z80SymbolType? {
             if (first.type != Z80Tokens.LABEL && first.type != Z80Tokens.IDENTIFIER) return null

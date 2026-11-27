@@ -13,7 +13,7 @@
     <![CDATA[
       Z80 assembly language support for JetBrains IDEs.<br>
       Provides syntax highlighting, code completion, and integration with the z80asm assembler.<br>
-      Supports file extensions: .z80, .asm, .asm80, .exx
+      Supports file extensions: .z80, .asm, .asm80, .exx, .abi
     ]]>
   </description>
 
@@ -40,7 +40,7 @@
               implementationClass="com.z80asm.plugin.exx.ExxFileType"
               fieldName="INSTANCE"
               language="EXX"
-              extensions="exx"/>
+              extensions="exx;abi"/>
 
     <!-- Language -->
     <lang.parserDefinition language="Z80"
@@ -85,6 +85,8 @@
                             implementationClass="com.z80asm.plugin.navigation.Z80FindUsagesProvider"/>
     <lang.findUsagesProvider language="EXX"
                             implementationClass="com.z80asm.plugin.navigation.ExxFindUsagesProvider"/>
+    <annotator language="EXX" implementationClass="com.z80asm.plugin.exx.ExxAbiAnnotator"/>
+    <referencesSearch implementation="com.z80asm.plugin.exx.ExxReferencesSearch"/>
     <targetElementEvaluator language="Z80"
                             implementationClass="com.z80asm.plugin.navigation.Z80TargetElementEvaluator"/>
     <targetElementEvaluator language="EXX"

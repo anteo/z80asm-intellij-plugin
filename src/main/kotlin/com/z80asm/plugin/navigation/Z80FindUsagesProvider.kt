@@ -40,12 +40,13 @@ open class Z80FindUsagesProvider : FindUsagesProvider {
 class ExxFindUsagesProvider : Z80FindUsagesProvider() {
     override fun getWordsScanner() = object : DefaultWordsScanner(
         ExxLexer(),
-        TokenSet.create(ExxTokens.NAME, Z80Tokens.IDENTIFIER, Z80Tokens.LABEL,
+        TokenSet.create(ExxTokens.NAME, ExxTokens.CONTEXTUAL_KEYWORD, ExxTokens.REGISTER, ExxTokens.FLAG,
+            ExxTokens.TYPE, Z80Tokens.IDENTIFIER, Z80Tokens.LABEL,
             Z80Tokens.REGISTER, Z80Tokens.INSTRUCTION, Z80Tokens.DIRECTIVE),
         ExxTokens.COMMENTS,
         ExxTokens.STRINGS
     ) {
-        override fun getVersion(): Int = 1
+        override fun getVersion(): Int = 2
     }
 }
 

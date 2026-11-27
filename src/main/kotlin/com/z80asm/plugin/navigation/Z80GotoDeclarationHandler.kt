@@ -5,6 +5,7 @@ import com.intellij.openapi.editor.Editor
 import com.intellij.psi.PsiElement
 import com.z80asm.plugin.Z80Language
 import com.z80asm.plugin.exx.ExxLanguage
+import com.z80asm.plugin.exx.ExxTokens
 import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
@@ -24,6 +25,7 @@ class Z80GotoDeclarationHandler : GotoDeclarationHandler {
         val type = node.elementType
 
         // 1. Strings / characters (e.g. include "defs.asm")
+        if (type == ExxTokens.STRING) return sourceElement.reference?.resolve()?.let { arrayOf(it) }
         if (type == Z80Tokens.STRING || type == Z80Tokens.CHARACTER) {
             val targetFile = Z80SymbolResolver.findFileReference(project, file, sourceElement.text)
             if (targetFile != null) {
@@ -38,6 +40,8 @@ class Z80GotoDeclarationHandler : GotoDeclarationHandler {
         ) {
             return null
         }
+        if ((type == ExxTokens.REGISTER || type == ExxTokens.FLAG || type == ExxTokens.TYPE) &&
+            !Z80SymbolResolver.isExxMemberReference(file, sourceElement.textOffset)) return null
 
         // 3. Resolve symbol names
         val rawText = sourceElement.text.trim()
@@ -46,8 +50,9 @@ class Z80GotoDeclarationHandler : GotoDeclarationHandler {
 
         // Let the IDE's Declaration or Usages action take over on a declaration.
         val declaration = (sourceElement as? Z80SymbolPsi)?.declaration()
-        if (declaration != null) {
-            return Z80SymbolResolver.sourceForGenerated(file, declaration.name)?.let { arrayOf(it.element) }
+        if (declaration != null && !Z80SymbolResolver.isExxExternal(file, sourceElement.textOffset)) {
+            return Z80SymbolResolver.sourceForGenerated(file, declaration.name, sourceElement.textOffset)
+                ?.let { arrayOf(it.element) }
         }
         val targets = Z80SymbolResolver.findDefinitions(project, file, symbolName, sourceElement.textOffset)
         if (targets.isNotEmpty()) {

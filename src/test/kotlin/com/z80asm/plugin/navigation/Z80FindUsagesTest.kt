@@ -55,9 +55,12 @@ class Z80FindUsagesTest : BasePlatformTestCase() {
                 project, caller, "console_backend", caller.text.lastIndexOf("console_backend")
             )
             assertEquals(expected, targets.map { it.element.containingFile to it.offset }.toSet())
-            assertTrue(Z80SymbolResolver.findDefinitions(
+            val unresolved = Z80SymbolResolver.findDefinitions(
                 project, caller, "namespace_only", caller.text.lastIndexOf("namespace_only")
-            ).isEmpty())
+            )
+            if (caller == exx) {
+                assertEquals(listOf(exx.findElementAt(exx.text.indexOf("namespace_only"))), unresolved)
+            } else assertTrue(unresolved.isEmpty())
         }
     }
 

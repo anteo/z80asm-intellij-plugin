@@ -6,8 +6,169 @@ import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.z80asm.plugin.exx.ExxSymbols
 import com.z80asm.plugin.exx.ExxTokens
+import com.z80asm.plugin.psi.Z80SymbolPsi
 
 class ExxNavigationTest : BasePlatformTestCase() {
+    fun testAbiImportsStackFieldsAndOutgoingLiterals() {
+        val layouts = myFixture.addFileToProject("abi/types/layouts.abi", """
+            struct POINT { lo: u8 }
+            struct SURFACE { position: POINT, page0: u8 }
+            const { MASK = 0x80, BIT = 7 }
+            layout { RAW: 2 { lo: u8 }, OTHER: 4 }
+            field { OTHER { byte0: u8 }; OTHER.word: u16 }
+        """.trimIndent())
+        val abi = myFixture.addFileToProject("abi/video.abi", """
+            use "types/layouts.abi"
+            extern A draw(surface: SURFACE, offset: u16 → stack[6])
+            extern missing()
+        """.trimIndent())
+        myFixture.addFileToProject("unrelated/layouts.abi", "struct SURFACE { page0: u16 }")
+        val implementation = myFixture.addFileToProject("draw.asm", """
+            PUBLIC draw
+            draw:
+                ret
+        """.trimIndent())
+        val source = myFixture.addFileToProject("app/main.exx", """
+            use { "../abi/video.abi"; "../abi/types/layouts.abi" }
+            origin 0x8000
+
+            A read(surface: SURFACE, offset: u16 → stack[6]) frame(IX) clobbers(F) {
+                A = surface.position.lo
+                return
+            }
+
+            A read_ptr(ptr: SURFACE → IX) {
+                A = ptr->position.lo
+            }
+
+            A call_draw() clobbers(HL, F) {
+                head → HL
+                head = *(&draw)
+                asm(head.hi) → head.lo { ld l,h }
+                do {
+                    if (CF) break
+                    A = MASK
+                } while (CF)
+                missing()
+                return draw(SURFACE {
+                    position: POINT { lo: head.lo },
+                    page0: (A = BIT)
+                }, HL)
+            }
+
+            use() {
+                return
+            }
+        """.trimIndent())
+
+        val lo = target(layouts, "lo: u8")
+        val head = target(source, "head →")
+        val draw = target(implementation, "draw:")
+        assertEquals(listOf(abi), targets(source, "../abi/video.abi"))
+        assertEquals(listOf(layouts), targets(abi, "types/layouts.abi"))
+        assertEquals(listOf(target(layouts, "SURFACE {")), targets(source, "SURFACE, offset"))
+        assertEquals(listOf(target(source, "surface: SURFACE")), targets(source, "surface.position.lo", "surface"))
+        assertEquals(listOf(lo), targets(source, "surface.position.lo", "lo"))
+        assertEquals(listOf(lo), targets(source, "ptr->position.lo", "lo"))
+        assertEquals(listOf(lo), targets(source, "lo: head.lo"))
+        assertEquals(listOf(head), targets(source, "head.hi", "hi"))
+        assertEquals(listOf(head), targets(source, "head.lo {", "lo"))
+        assertEquals(listOf(draw), targets(source, "draw(SURFACE"))
+        assertEquals(listOf(draw), targets(source, "&draw", "draw"))
+        assertEquals(listOf(draw), targets(abi, "draw(surface"))
+        assertEquals(listOf(target(abi, "missing()")), targets(source, "missing()"))
+        assertEquals(listOf(target(layouts, "MASK =")), targets(source, "MASK"))
+        assertNotNull((target(source, "use()") as? Z80SymbolPsi)?.declaration())
+        assertTrue(ReferencesSearch.search(abi).findAll().any { it.element.containingFile == source })
+        assertTrue(ReferencesSearch.search(target(abi, "draw(surface")).findAll().any {
+            it.element == target(source, "draw(SURFACE")
+        })
+        assertTrue(ReferencesSearch.search(lo).findAll().any { it.element == target(source, "lo: head.lo") })
+        val symbols = ExxSymbols(layouts.text)
+        assertEquals("u8", symbols.memberType(layouts.text.indexOf("lo: u8", layouts.text.indexOf("RAW:"))))
+        assertEquals("u16", symbols.memberType(layouts.text.indexOf("word: u16")))
+    }
+
+    fun testAbiCyclesAreDetectedWithoutHidingDeclarations() {
+        val first = myFixture.addFileToProject("first.abi", "use \"nested/second.abi\"")
+        val second = myFixture.addFileToProject("nested/second.abi", """
+            use "../first.abi"
+            const MASK = 1
+        """.trimIndent())
+        val source = myFixture.addFileToProject("read.exx", """
+            use "first.abi"
+            A read() { return MASK }
+        """.trimIndent())
+
+        assertTrue(Z80SymbolResolver.isCyclicAbiUse(first, "nested/second.abi"))
+        assertTrue(Z80SymbolResolver.isCyclicAbiUse(second, "../first.abi"))
+        assertFalse(Z80SymbolResolver.isCyclicAbiUse(source, "first.abi"))
+        assertEquals(listOf(target(second, "MASK =")), targets(source, "MASK"))
+    }
+
+    fun testGeneratedAsmResolvesProcedureLocalLabelsAndLayoutFields() {
+        val exx = myFixture.addFileToProject("flow.exx", """
+            flow_one() {
+                first:
+                goto first
+            }
+            flow_two() {
+                second:
+                goto second
+            }
+        """.trimIndent())
+        val abi = myFixture.addFileToProject("layout.abi", "struct CELL { ch: u8 }\nstruct PACK { cell: CELL }")
+        val sjasmplus = myFixture.addFileToProject("flow.asm", """
+            ; Generated by EXX.
+                STRUCT @CELL
+            ch BYTE
+                ENDS
+                STRUCT @PACK
+            cell @CELL
+                ENDS
+            flow_one:
+            .exx__1:
+                jr .exx__1
+            flow_two:
+            .exx__1:
+                jr .exx__1
+                ld a,CELL.ch
+                ld a,PACK.cell.ch
+        """.trimIndent())
+        val z80asm = myFixture.addFileToProject("flow_z80asm.asm", """
+            ; Generated by EXX.
+                SECTION code_clib
+                DEFVARS 0 {
+                    CELL_ch DS.B 1
+                }
+                DEFC PACK_cell_ch = 0
+            flow_one:
+            @exx__1:
+                jr @exx__1
+            flow_two:
+            @exx__1:
+                jr @exx__1
+                ld a,CELL_ch
+                ld a,PACK_cell_ch
+            exx__flow_one_1:
+                jr exx__flow_one_1
+        """.trimIndent())
+        val ch = target(abi, "ch: u8")
+        for ((file, label) in listOf(sjasmplus to ".exx__1", z80asm to "@exx__1")) {
+            assertEquals(listOf(target(exx, "first:")), targets(file, "jr $label", label))
+            val last = file.text.lastIndexOf("jr $label") + 3
+            assertEquals(listOf(target(exx, "second:")), targetsAt(file, last))
+        }
+        assertEquals(listOf(target(exx, "first:")), targets(z80asm, "jr exx__flow_one_1", "exx__flow_one_1"))
+        assertEquals(listOf(ch), targets(sjasmplus, "CELL.ch"))
+        assertEquals(listOf(ch), targets(sjasmplus, "PACK.cell.ch"))
+        assertEquals(listOf(ch), targets(z80asm, "ld a,CELL_ch", "CELL_ch"))
+        assertEquals(listOf(ch), targets(z80asm, "ld a,PACK_cell_ch", "PACK_cell_ch"))
+        assertTrue(ReferencesSearch.search(ch).findAll().any {
+            it.element == target(z80asm, "ld a,PACK_cell_ch", "PACK_cell_ch")
+        })
+    }
+
     fun testPrefixedSignaturesNavigateAcrossLanguages() {
         val exx = myFixture.addFileToProject("read_byte.exx", """
             extern (CF, BC) next_row(cursor → BC) clobbers(A, F)
@@ -106,4 +267,19 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertEquals(setOf(prefix + 2, postfix),
             ReferencesSearch.search(column, LocalSearchScope(file)).findAll().map { it.element.textOffset }.toSet())
     }
+
+    private fun offset(file: PsiFile, text: String, name: String): Int {
+        val start = file.text.indexOf(text)
+        check(start >= 0) { "No '$text' in ${file.name}" }
+        return start + text.lastIndexOf(name)
+    }
+
+    private fun target(file: PsiFile, text: String, name: String = text) =
+        file.findElementAt(offset(file, text, name))!!
+
+    private fun targets(file: PsiFile, text: String, name: String = text) =
+        targetsAt(file, offset(file, text, name))
+
+    private fun targetsAt(file: PsiFile, offset: Int) =
+        Z80GotoDeclarationHandler().getGotoDeclarationTargets(file.findElementAt(offset), offset, null)?.toList()
 }

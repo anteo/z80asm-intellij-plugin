@@ -16,6 +16,7 @@ import com.z80asm.plugin.exx.ExxTokens
 import com.z80asm.plugin.navigation.Z80SourceSymbol
 import com.z80asm.plugin.navigation.Z80SymbolResolver
 import com.z80asm.plugin.navigation.sourceSymbolPresentation
+import com.z80asm.plugin.reference.ExxAbiReference
 import com.z80asm.plugin.reference.Z80SymbolReference
 
 internal class Z80SymbolPsi(type: IElementType, text: CharSequence) :
@@ -40,8 +41,15 @@ internal class Z80SymbolPsi(type: IElementType, text: CharSequence) :
         GlobalSearchScope.getScopeRestrictedByFileTypes(GlobalSearchScope.projectScope(project), Z80FileType, ExxFileType)
 
     override fun getReference(): PsiReference? {
-        if (elementType != Z80Tokens.IDENTIFIER && elementType != ExxTokens.NAME) return null
-        if (declaration() != null) return null
+        if (elementType == ExxTokens.STRING) {
+            val path = Z80SymbolResolver.abiUsePath(containingFile, textOffset) ?: return null
+            return ExxAbiReference(this, TextRange.from(1, textLength - 2), path)
+        }
+        if (elementType == ExxTokens.REGISTER || elementType == ExxTokens.FLAG || elementType == ExxTokens.TYPE) {
+            if (!Z80SymbolResolver.isExxMemberReference(containingFile, textOffset)) return null
+        } else if (elementType != Z80Tokens.IDENTIFIER && elementType != ExxTokens.NAME &&
+            elementType != ExxTokens.CONTEXTUAL_KEYWORD) return null
+        if (declaration() != null && !Z80SymbolResolver.isExxExternal(containingFile, textOffset)) return null
         return Z80SymbolReference(this, TextRange.from(0, textLength), text)
     }
 

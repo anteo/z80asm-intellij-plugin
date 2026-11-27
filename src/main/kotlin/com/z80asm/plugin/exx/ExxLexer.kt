@@ -16,12 +16,14 @@ class ExxLexer : LexerBase() {
     private var nextState = NORMAL
     private var type: IElementType? = null
     private var matcher = TOKEN.matcher("")
+    private val trivia = TRIVIA.matcher("")
     private val assembly = Z80SimpleLexer()
     private var assemblyStarted = false
 
     override fun start(buffer: CharSequence, startOffset: Int, endOffset: Int, initialState: Int) {
         source = buffer
         matcher.reset(buffer)
+        trivia.reset(buffer)
         limit = endOffset
         end = startOffset
         nextState = initialState
@@ -77,6 +79,7 @@ class ExxLexer : LexerBase() {
             matcher.start("space") >= 0 -> TokenType.WHITE_SPACE
             matcher.start("line") >= 0 -> ExxTokens.LINE_COMMENT
             matcher.start("block") >= 0 -> ExxTokens.BLOCK_COMMENT
+            matcher.start("string") >= 0 -> ExxTokens.STRING
             matcher.start("number") >= 0 -> ExxTokens.NUMBER
             matcher.start("name") >= 0 -> nameType(matcher.group())
             else -> when (matcher.group()) {
@@ -103,27 +106,55 @@ class ExxLexer : LexerBase() {
             ExxTokens.KEYWORD
         }
         in KEYWORDS -> ExxTokens.KEYWORD
+        in DECLARATION_WORDS, "use" -> {
+            val next = followingCharacter()
+            val declaration = when (name) {
+                "use" -> next == '"' || next == '{'
+                else -> next == '{' || next == '_' || next?.isLetter() == true
+            }
+            if (declaration) ExxTokens.CONTEXTUAL_KEYWORD else ExxTokens.NAME
+        }
+        "frame" -> if (previousCharacter() == ')' && followingCharacter() == '(') {
+            ExxTokens.CONTEXTUAL_KEYWORD
+        } else ExxTokens.NAME
+        "stack" -> if (previousCharacter() in listOf('→', '>') && followingCharacter() == '[') {
+            ExxTokens.CONTEXTUAL_KEYWORD
+        } else ExxTokens.NAME
         in FLAGS -> ExxTokens.FLAG
         in REGISTERS -> ExxTokens.REGISTER
         "u8", "u16" -> ExxTokens.TYPE
         else -> ExxTokens.NAME
     }
 
+    private fun followingCharacter(): Char? {
+        val offset = if (trivia.region(end, limit).lookingAt()) trivia.end() else end
+        return if (offset < limit) source[offset] else null
+    }
+
+    private fun previousCharacter(): Char? {
+        var offset = start - 1
+        while (offset >= 0 && source[offset].isWhitespace()) offset--
+        return source.getOrNull(offset)
+    }
+
     private companion object {
         const val NORMAL = 0
         const val ASM_HEADER = 1
         const val ASM_BODY = 2
-        val KEYWORDS = setOf("extern", "data", "field", "clobbers", "keep", "if", "else",
-            "while", "repeat", "break", "goto", "return", "true", "false")
+        val KEYWORDS = setOf("extern", "clobbers", "keep", "if", "else", "do",
+            "while", "repeat", "break", "goto", "return", "true", "false", "origin")
+        val DECLARATION_WORDS = setOf("data", "field", "struct", "layout", "const")
         val FLAGS = withAlternates("CF", "Z", "S", "PV", "HF", "N")
         val REGISTERS = withAlternates("A", "F", "B", "C", "D", "E", "H", "L", "AF", "BC", "DE", "HL") +
             setOf("IX", "IY", "SP")
 
         fun withAlternates(vararg names: String) = names.flatMap { listOf(it, "${it}_ALT") }.toSet()
 
+        val TRIVIA: Pattern = Pattern.compile("""(?:\s+|//[^\r\n]*|/\*[\s\S]*?\*/)*""")
         val TOKEN: Pattern = Pattern.compile(
             """(?<space>[ \t\u000b\f\r\n]+)|(?<line>//[^\r\n]*)|(?<block>/\*[\s\S]*?(?:\*/|\z))""" +
-                """|(?<name>[A-Za-z_][A-Za-z_0-9]*(?:\.[A-Za-z_][A-Za-z_0-9]*)*)""" +
+                """|(?<string>"(?:[^"\\\r\n]|\\["\\])*"?)""" +
+                """|(?<name>[A-Za-z_][A-Za-z_0-9]*)""" +
                 """|(?<number>0[xX][0-9a-fA-F]+|0[bB][01]+|[0-9]+)""" +
                 """|<<=|>>=|<<|>>|->|→|\+\+|--|\|\||&&|==|!=|<=|>=|[&|^+\-]=|[(){}\[\]*:;,!+\-.^<>=&|~$]"""
         )

@@ -23,20 +23,23 @@ object ExxLanguage : Language("EXX")
 
 object ExxFileType : LanguageFileType(ExxLanguage) {
     override fun getName() = "EXX File"
-    override fun getDescription() = "EXX source file"
+    override fun getDescription() = "EXX source or ABI declarations"
     override fun getDefaultExtension() = "exx"
     override fun getIcon() = Z80FileType.icon
 }
 
 internal object ExxTokens {
     private fun token(name: String) = IElementType(name, ExxLanguage)
-    val NAME: IElementType = object : IElementType("EXX_NAME", ExxLanguage), ILeafElementType {
+    private fun referenceToken(name: String): IElementType = object : IElementType(name, ExxLanguage), ILeafElementType {
         override fun createLeafNode(leafText: CharSequence): ASTNode = Z80SymbolPsi(this, leafText)
     }
+    val NAME = referenceToken("EXX_NAME")
+    val CONTEXTUAL_KEYWORD = referenceToken("EXX_CONTEXTUAL_KEYWORD")
+    val STRING = referenceToken("EXX_STRING")
     val KEYWORD = token("EXX_KEYWORD")
-    val REGISTER = token("EXX_REGISTER")
-    val FLAG = token("EXX_FLAG")
-    val TYPE = token("EXX_TYPE")
+    val REGISTER = referenceToken("EXX_REGISTER")
+    val FLAG = referenceToken("EXX_FLAG")
+    val TYPE = referenceToken("EXX_TYPE")
     val NUMBER = token("EXX_NUMBER")
     val ARROW = token("EXX_ARROW")
     val UPDATE_OPERATOR = token("EXX_UPDATE_OPERATOR")
@@ -46,7 +49,7 @@ internal object ExxTokens {
     val LINE_COMMENT = token("EXX_LINE_COMMENT")
     val BLOCK_COMMENT = token("EXX_BLOCK_COMMENT")
     val COMMENTS = TokenSet.create(LINE_COMMENT, BLOCK_COMMENT, Z80Tokens.COMMENT, Z80Tokens.BLOCK_COMMENT)
-    val STRINGS = TokenSet.create(Z80Tokens.STRING, Z80Tokens.CHARACTER)
+    val STRINGS = TokenSet.create(STRING, Z80Tokens.STRING, Z80Tokens.CHARACTER)
     val WHITESPACE = TokenSet.create(TokenType.WHITE_SPACE, Z80Tokens.WHITESPACE, Z80Tokens.NEWLINE)
 }
 

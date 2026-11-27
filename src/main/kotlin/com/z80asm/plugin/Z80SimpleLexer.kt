@@ -296,7 +296,8 @@ class Z80SimpleLexer : Lexer() {
         )
 
         private val Z80_DIRECTIVES = setOf(
-            "org", "db", "dw", "ds", "defb", "defw", "defm", "defc", "defs",
+            "org", "db", "dw", "ds", "defb", "defw", "defm", "defc", "defs", "defvars",
+            "ds.b", "ds.w", "ds.p", "ds.q", "ds.l",
             "equ", "equs", "if", "ifdef", "ifndef", "elif", "elifdef", "elifndef", "else", "endif", "end",
             "macro", "endm", "include", "incbin", "assert", "fail",
             "module", "endmod", "endmodule", "struct", "ends",
