@@ -11,6 +11,53 @@ import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
 class ExxNavigationTest : BasePlatformTestCase() {
+    fun testOptionalProcedureResultsPreserveNavigation() {
+        val abi = myFixture.addFileToProject("video.abi", """
+            extern (CF, Z?, A?) video_window_matches(window → B, page → E)
+            extern HL'? read_saved()
+        """.trimIndent())
+        val source = myFixture.addFileToProject("main.exx", """
+            use "video.abi"
+            A? read_status() { return }
+            (CF, Z?, A?) matches(window → B, page → E) {
+                (CF, Z, A) = video_window_matches(window, page)
+                return
+            }
+            caller() {
+                read_status()
+            }
+        """.trimIndent())
+
+        for (file in listOf(abi, source)) {
+            for (offset in file.text.indices.filter { file.text[it] == '?' }) {
+                val marker = file.findElementAt(offset)!!
+                assertEquals(ExxTokens.QUESTION_MARK, marker.node.elementType)
+                assertEquals("?", marker.text)
+                assertNull(marker.reference)
+                assertTrue(Z80SymbolResolver.isExxOptionalResultMarker(file, offset))
+                assertTrue(file.findElementAt(offset - 1)?.node?.elementType in
+                    setOf(ExxTokens.REGISTER, ExxTokens.FLAG))
+            }
+        }
+        assertEquals(listOf(target(abi, "video_window_matches(window")), targets(source, "video_window_matches(window"))
+        assertEquals(listOf(target(source, "read_status() {")), targetsAt(source, source.text.lastIndexOf("read_status()")))
+    }
+
+    fun testQuestionMarksOutsideProcedureResultsAreInvalid() {
+        val file = myFixture.addFileToProject("invalid.exx", """
+            extern probe(value → A?) clobbers(B?)
+            caller() {
+                alias → A?
+                asm() → A? { nop }
+                (CF, Z?, A) = probe()
+            }
+        """.trimIndent())
+        for (offset in file.text.indices.filter { file.text[it] == '?' }) {
+            assertEquals(ExxTokens.QUESTION_MARK, file.findElementAt(offset)?.node?.elementType)
+            assertFalse(Z80SymbolResolver.isExxOptionalResultMarker(file, offset))
+        }
+    }
+
     fun testShadowPairsAreRegisterTokensInAbiAndExpressions() {
         val file = myFixture.addFileToProject("shadow.exx", """
             extern HL' read_single(bank → AF') clobbers(BC')

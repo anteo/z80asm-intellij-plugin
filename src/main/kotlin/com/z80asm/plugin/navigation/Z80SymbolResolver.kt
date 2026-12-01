@@ -77,6 +77,9 @@ object Z80SymbolResolver {
 
     internal fun abiUsePath(file: PsiFile, offset: Int): String? = exxSymbols(file).abiPaths()[offset]
 
+    internal fun isExxOptionalResultMarker(file: PsiFile, offset: Int): Boolean =
+        exxSymbols(file).isOptionalResultMarker(offset)
+
     internal fun findAbiFile(file: PsiFile, path: String): PsiFile? {
         val target = if (path.startsWith('/')) LocalFileSystem.getInstance().findFileByPath(path)
         else file.virtualFile?.parent?.findFileByRelativePath(path)

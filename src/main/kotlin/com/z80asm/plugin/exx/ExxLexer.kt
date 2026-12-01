@@ -96,6 +96,7 @@ class ExxLexer : LexerBase() {
                 }
                 "→", "->" -> ExxTokens.ARROW
                 "++", "--" -> ExxTokens.UPDATE_OPERATOR
+                "?" -> ExxTokens.QUESTION_MARK
                 else -> ExxTokens.PUNCTUATION
             }
         }
@@ -155,7 +156,7 @@ class ExxLexer : LexerBase() {
                 """|(?<shadowPair>(?:AF|BC|DE|HL)'(?![A-Za-z_0-9]))""" +
                 """|(?<name>[A-Za-z_][A-Za-z_0-9]*)""" +
                 """|(?<number>0[xX][0-9a-fA-F]+|0[bB][01]+|[0-9]+)""" +
-                """|<<=|>>=|<<|>>|->|→|\+\+|--|\|\||&&|==|!=|<=|>=|[&|^+\-]=|[(){}\[\]*:;,!+\-.^<>=&|~$]"""
+                """|<<=|>>=|<<|>>|->|→|\+\+|--|\|\||&&|==|!=|<=|>=|[&|^+\-]=|[(){}\[\]*:;,!?+\-.^<>=&|~$]"""
         )
     }
 }

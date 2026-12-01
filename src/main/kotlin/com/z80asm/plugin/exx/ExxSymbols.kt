@@ -29,6 +29,7 @@ internal class ExxSymbols(source: CharSequence) {
     private val memberTypes = mutableMapOf<Int, String>()
     private val literalFields = mutableMapOf<Int, String>()
     private val procedureNames = mutableSetOf<String>()
+    private val optionalResultMarkers = mutableSetOf<Int>()
     private val procedureLabels = mutableMapOf<String, MutableList<Z80SourceSymbol>>()
 
     init {
@@ -84,6 +85,12 @@ internal class ExxSymbols(source: CharSequence) {
                         continue
                     }
                     name?.isName() == true && tokens.getOrNull(nameIndex + 1)?.text == "(" -> {
+                        if (!name.newLine && !tokens[nameIndex + 1].newLine) {
+                            for (result in declarationIndex until nameIndex) {
+                                val marker = tokens[result]
+                                if (marker.type == ExxTokens.QUESTION_MARK) optionalResultMarkers.add(marker.offset)
+                            }
+                        }
                         val close = matchingParen(nameIndex + 1)
                         if (close != null) {
                             val frame = if (external) close + 1 else afterClause(close + 1, "frame")
@@ -146,6 +153,7 @@ internal class ExxSymbols(source: CharSequence) {
     fun abiPaths(): Map<Int, String> = paths
     fun memberType(offset: Int): String? = memberTypes[offset]
     fun isProcedure(name: String): Boolean = name in procedureNames
+    fun isOptionalResultMarker(offset: Int): Boolean = offset in optionalResultMarkers
     fun procedureLabel(name: String, ordinal: Int): Z80SourceSymbol? =
         procedureLabels[name]?.getOrNull(ordinal - 1)
 
@@ -353,14 +361,18 @@ internal class ExxSymbols(source: CharSequence) {
 
     private fun afterResultPrefix(start: Int): Int {
         val first = tokens[start]
-        if (first.isResultSlot()) return start + 1
+        if (first.isResultSlot()) {
+            val suffix = tokens.getOrNull(start + 1)
+            return if (suffix?.type == ExxTokens.QUESTION_MARK && !suffix.newLine) start + 2 else start + 1
+        }
         if (first.text != "(") return start
 
         var slot = start + 1
         while (tokens.getOrNull(slot)?.isResultSlot() == true) {
-            when (tokens.getOrNull(slot + 1)?.text) {
-                ")" -> return slot + 2
-                "," -> slot += 2
+            val end = if (tokens.getOrNull(slot + 1)?.type == ExxTokens.QUESTION_MARK) slot + 2 else slot + 1
+            when (tokens.getOrNull(end)?.text) {
+                ")" -> return if (slot > start + 1) end + 1 else start
+                "," -> slot = end + 1
                 else -> break
             }
         }
