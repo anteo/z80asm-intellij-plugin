@@ -85,20 +85,36 @@ object Z80SymbolResolver {
     internal fun isExxOptionalResultMarker(file: PsiFile, offset: Int): Boolean =
         exxSymbols(file).isOptionalResultMarker(offset)
 
-    internal fun isExxAliasType(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isAliasType(offset)
+    internal fun isExxTypeName(file: PsiFile, offset: Int): Boolean {
+        val source = exxSymbols(file)
+        return source.isTypeReference(offset) || source.declarationAt(offset)?.type == Z80SymbolType.PROCEDURE_TYPE
+    }
 
     internal fun isExxStackBlockKeyword(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isStackBlockKeyword(offset)
 
-    internal fun exxBindingError(file: PsiFile, offset: Int): String? = exxSymbols(file).bindingError(offset)
+    internal fun exxBindingError(file: PsiFile, offset: Int): String? {
+        val source = exxSymbols(file)
+        source.bindingError(offset)?.let { return it }
+        val binding = source.typedRegister(offset) ?: return null
+        if (binding.register == "IX" || binding.register == "IY") return null
+        val procedure = exxVisibleFiles(file).any { exxSymbols(it).procedureTypes(binding.type).isNotEmpty() }
+        return if (!procedure) "A typed register alias requires IX or IY"
+        else if (binding.register in setOf("BC", "DE", "HL")) null
+        else "A procedure pointer requires BC, DE, HL, IX or IY"
+    }
 
     internal fun exxAliasArgumentError(file: PsiFile, offset: Int): String? =
         CachedValuesManager.getManager(file.project).getCachedValue(file, EXX_ALIAS_ARGUMENT_ERRORS_KEY, {
             val calls = exxSymbols(file).aliasCalls()
             val errors = buildMap {
-                for ((name, argumentCount, aliases) in calls) {
+                for ((name, argumentCount, aliases, targetType) in calls) {
                     ProgressManager.checkCanceled()
-                    val signature = exxVisibleFiles(file).flatMap { exxSymbols(it).signatures(name) }
-                        .filter { it.size == argumentCount }.distinct().singleOrNull() ?: continue
+                    val visible = exxVisibleFiles(file)
+                    val indirect = targetType?.let { type ->
+                        visible.flatMap { owner -> exxSymbols(owner).procedureTypes(type).map { it.parameters } }
+                    }.orEmpty()
+                    val signatures = indirect.ifEmpty { visible.flatMap { exxSymbols(it).signatures(name) } }
+                    val signature = signatures.filter { it.size == argumentCount }.distinct().singleOrNull() ?: continue
                     for ((position, offset, actual) in aliases) {
                         val expected = signature[position]
                         val layout = expected.layout ?: continue
@@ -152,7 +168,7 @@ object Z80SymbolResolver {
         val targetFile = target.containingFile ?: return false
         if (source == target || file.language != ExxLanguage || !isExxExternal(targetFile, target.textOffset)) return false
         val symbols = exxSymbols(file)
-        if (symbols.localDefinitions(name, source.textOffset).isNotEmpty()) return false
+        if (symbols.isTypeReference(source.textOffset) || symbols.localDefinitions(name, source.textOffset).isNotEmpty()) return false
         val lookup = symbols.referenceName(name, source.textOffset) ?: return false
         return exxSymbols(targetFile).declarationAt(target.textOffset)?.name == lookup && targetFile in exxVisibleFiles(file)
     }
@@ -225,6 +241,15 @@ object Z80SymbolResolver {
             source.referenceName(name, offset) ?: return emptyList()
         }
         val visible = exxVisibleFiles(file)
+        if (offset != null && source.isTypeReference(offset)) {
+            val types = visible.flatMap { owner ->
+                exxSymbols(owner).procedureTypes(lookup).map { toDefinition(owner, it.symbol, lookup) }
+            }
+            if (types.isNotEmpty()) return types
+            val layouts = visibleExxDefinitions(visible, lookup).filter { it.second.type == Z80SymbolType.STRUCT }
+            if (layouts.isNotEmpty()) return layouts.map { (owner, layout) -> toDefinition(owner, layout, lookup) }
+            return findSymbolDefinitions(project, null, lookup).filter { it.type == Z80SymbolType.STRUCT }
+        }
         val externals = visible.flatMap { candidate ->
             exxSymbols(candidate).externalDeclarations(lookup).map { toDefinition(candidate, it, it.name) }
         }
@@ -511,7 +536,8 @@ object Z80SymbolResolver {
         if (file.language != ExxLanguage) sourceForGenerated(file, symbol.name, symbol.offset)?.let { return it }
         val element = if (file.language == Z80Language || file.language == ExxLanguage) file.findElementAt(symbol.offset) else null
         val target = element ?: SourceDefinitionTarget(file, symbol.offset, symbol.name)
-        val description = "${symbol.type.name.lowercase().replaceFirstChar { it.uppercase() }} '$name'"
+        val kind = symbol.type.name.lowercase().replace('_', ' ').replaceFirstChar { it.uppercase() }
+        val description = "$kind '$name'"
         return Z80SymbolDefinition(name, symbol.type, target, symbol.offset, description)
     }
 

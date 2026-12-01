@@ -11,6 +11,55 @@ import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
 class ExxNavigationTest : BasePlatformTestCase() {
+    fun testImportedProcedureTypesResolveThroughLocalCallBindings() {
+        val layouts = myFixture.addFileToProject("abi/layouts.abi", "struct VID_CTX { gfx_pixel: u16 }")
+        val types = myFixture.addFileToProject("abi/types.abi", """
+            use "layouts.abi"
+            type (CF, A, BC?, HL?) GFX_ADDR_HANDLER(x → HL, y → DE, context: VID_CTX → IY)
+                clobbers(DE, F)
+            type UNSUPPORTED(slot: u8)
+        """.trimIndent())
+        myFixture.addFileToProject("abi/interface.abi", "use \"types.abi\"")
+        val file = myFixture.addFileToProject("address.exx", """
+            use "abi/interface.abi"
+            type A LOCAL_FILTER(pixel → A)
+            (CF, A, BC?, HL?) by_descriptor(x → HL, y → DE, context: VID_CTX → IY) {
+                handler: GFX_ADDR_HANDLER → BC
+                handler = context->gfx_pixel
+                (CF, A, BC, HL) = handler(x, y, context)
+                return handler(x, y, context)
+            }
+            (CF, A, BC?, HL?) by_parameter(callback: GFX_ADDR_HANDLER → BC, x → HL, y → DE, context: VID_CTX → IY) {
+                return callback(x, y, context)
+            }
+            use_filter(filter: LOCAL_FILTER → HL) { A = filter(A) }
+        """.trimIndent())
+
+        val type = target(types, "GFX_ADDR_HANDLER(")
+        val handler = target(file, "handler: GFX_ADDR_HANDLER")
+        assertEquals(ExxTokens.KEYWORD, target(types, "type (CF").node.elementType)
+        assertEquals(Z80SymbolType.PROCEDURE_TYPE, (type as Z80SymbolPsi).declaration()?.type)
+        assertTrue(Z80SymbolResolver.isExxTypeName(types, type.textOffset))
+        for (marker in types.text.indices.filter { types.text[it] == '?' }) {
+            assertTrue(Z80SymbolResolver.isExxOptionalResultMarker(types, marker))
+        }
+        assertEquals(listOf(type), targets(file, "handler: GFX_ADDR_HANDLER", "GFX_ADDR_HANDLER"))
+        assertEquals(listOf(type), targets(file, "callback: GFX_ADDR_HANDLER", "GFX_ADDR_HANDLER"))
+        assertEquals(listOf(handler), targets(file, "= handler(x, y, context)", "handler"))
+        assertEquals(listOf(handler), targets(file, "return handler(x, y, context)", "handler"))
+        assertEquals(listOf(target(file, "callback: GFX_ADDR_HANDLER")), targets(file, "return callback(x", "callback"))
+        assertEquals(listOf(target(layouts, "gfx_pixel: u16")), targets(file, "context->gfx_pixel", "gfx_pixel"))
+        assertEquals(listOf(target(layouts, "VID_CTX {")), targets(types, "VID_CTX → IY", "VID_CTX"))
+        assertEquals(listOf(target(file, "LOCAL_FILTER(pixel")), targets(file, "filter: LOCAL_FILTER", "LOCAL_FILTER"))
+        assertNull(Z80SymbolResolver.exxBindingError(file, offset(file, "handler: GFX_ADDR_HANDLER → BC", "BC")))
+        assertNotNull(Z80SymbolResolver.exxBindingError(types, offset(types, "slot: u8", "slot")))
+
+        val references = ReferencesSearch.search(handler, LocalSearchScope(file)).findAll()
+        assertTrue(references.any { it.element.textOffset == offset(file, "return handler(x", "handler") })
+        val asm = myFixture.addFileToProject("import.asm", "    EXTERN LOCAL_FILTER\n    call LOCAL_FILTER")
+        assertNull(targets(asm, "call LOCAL_FILTER", "LOCAL_FILTER"))
+    }
+
     fun testFieldByteSelectorsResolveWordsAndPreserveRealLoAndHiFields() {
         val file = myFixture.addFileToProject("field_bytes.exx", """
             struct PARTS { lo: u8, hi: u8 }
@@ -251,7 +300,7 @@ class ExxNavigationTest : BasePlatformTestCase() {
         val declaration = "surface: VIDEO.SURFACE → IY"
         val type = target(abi, "layout VIDEO.SURFACE", "SURFACE")
         val field = target(abi, "map_id: u8")
-        assertTrue(Z80SymbolResolver.isExxAliasType(source, offset(source, declaration, "VIDEO")))
+        assertTrue(Z80SymbolResolver.isExxTypeName(source, offset(source, declaration, "VIDEO")))
         assertEquals(listOf(type), targets(source, declaration, "SURFACE"))
         assertEquals(listOf(target(source, declaration, "surface")), targets(source, "inspect(surface)", "surface"))
         assertEquals(listOf(field), targets(source, "B = surface->map_id", "map_id"))

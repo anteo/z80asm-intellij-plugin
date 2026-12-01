@@ -146,7 +146,7 @@ class ExxLexer : LexerBase() {
         const val NORMAL = 0
         const val ASM_HEADER = 1
         const val ASM_BODY = 2
-        val KEYWORDS = setOf("extern", "clobbers", "keep", "if", "else", "do",
+        val KEYWORDS = setOf("extern", "type", "clobbers", "keep", "if", "else", "do",
             "while", "repeat", "break", "goto", "return", "true", "false", "origin")
         val DECLARATION_WORDS = setOf("data", "field", "struct", "layout", "const")
         val FLAGS = setOf("CF", "Z", "S", "PV", "HF", "N")

@@ -25,7 +25,7 @@ class ExxAbiAnnotator : Annotator {
                 .textAttributes(DefaultLanguageHighlighterColors.KEYWORD).create()
             return
         }
-        if (Z80SymbolResolver.isExxAliasType(file, offset)) {
+        if (Z80SymbolResolver.isExxTypeName(file, offset)) {
             holder.newSilentAnnotation(HighlightSeverity.INFORMATION).range(element)
                 .textAttributes(DefaultLanguageHighlighterColors.CLASS_NAME).create()
         }
