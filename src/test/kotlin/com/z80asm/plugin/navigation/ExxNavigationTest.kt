@@ -11,6 +11,74 @@ import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
 class ExxNavigationTest : BasePlatformTestCase() {
+    fun testTypedRegisterAliasesUseTheirOwnLayoutAndScope() {
+        val abi = myFixture.addFileToProject("video.abi", """
+            layout VIDEO.SURFACE: 1 { map_id: u8 }
+            struct VID_CTX { config: u8 }
+            extern inspect(value: VIDEO.SURFACE → IY)
+        """.trimIndent())
+        val source = myFixture.addFileToProject("video.exx", """
+            use "video.abi"
+            read_video(context: VID_CTX → IY) {
+                keep(IY) {
+                    A = surface->map_id
+                    surface: VIDEO.SURFACE → IY
+                    if (Z) {
+                        B = surface->map_id
+                    }
+                    inspect(surface)
+                    inspect(context)
+                    inspect((context = IY))
+                    context: VIDEO.SURFACE → IY
+                }
+                A = context->config
+                B = surface->map_id
+                other: VIDEO.SURFACE → IY
+                B = other->map_id
+                invalid: VIDEO.SURFACE → HL
+            }
+        """.trimIndent())
+
+        val declaration = "surface: VIDEO.SURFACE → IY"
+        val type = target(abi, "layout VIDEO.SURFACE", "SURFACE")
+        val field = target(abi, "map_id: u8")
+        assertTrue(Z80SymbolResolver.isExxAliasType(source, offset(source, declaration, "VIDEO")))
+        assertEquals(listOf(type), targets(source, declaration, "SURFACE"))
+        assertEquals(listOf(target(source, declaration, "surface")), targets(source, "inspect(surface)", "surface"))
+        assertEquals(listOf(field), targets(source, "B = surface->map_id", "map_id"))
+        assertEquals(listOf(field), targets(source, "other->map_id", "map_id"))
+        assertEquals(listOf(target(abi, "config: u8")), targets(source, "context->config", "config"))
+        assertNull(targets(source, "A = surface->map_id", "map_id"))
+        assertNull(targetsAt(source, source.text.lastIndexOf("surface->map_id") + "surface->".length))
+
+        assertNull(Z80SymbolResolver.exxAliasArgumentError(source, offset(source, "inspect(surface)", "surface")))
+        for (call in listOf("inspect(context)", "inspect((context = IY))")) {
+            assertEquals("Argument requires layout VIDEO.SURFACE, got VID_CTX",
+                Z80SymbolResolver.exxAliasArgumentError(source, offset(source, call, "context")))
+        }
+        assertNotNull(Z80SymbolResolver.exxBindingError(source, offset(source, "context: VIDEO.SURFACE → IY", "context")))
+        assertNotNull(Z80SymbolResolver.exxBindingError(source, offset(source, "invalid: VIDEO.SURFACE → HL", "HL")))
+    }
+
+    fun testLabelsBeforeUntypedAliasesRemainSeparateStatements() {
+        val source = myFixture.addFileToProject("labels.exx", """
+            demo() {
+                entry:
+                first → IX
+                same_line:; second → IY
+                IX = first
+                IY = second
+                if (Z) goto entry
+                goto same_line
+            }
+        """.trimIndent())
+
+        assertEquals(listOf(target(source, "entry:")), targets(source, "goto entry", "entry"))
+        assertEquals(listOf(target(source, "same_line:")), targets(source, "goto same_line", "same_line"))
+        assertEquals(listOf(target(source, "first →")), targets(source, "IX = first", "first"))
+        assertEquals(listOf(target(source, "second →")), targets(source, "IY = second", "second"))
+    }
+
     fun testOptionalProcedureResultsPreserveNavigation() {
         val abi = myFixture.addFileToProject("video.abi", """
             extern (CF, Z?, A?) video_window_matches(window → B, page → E)

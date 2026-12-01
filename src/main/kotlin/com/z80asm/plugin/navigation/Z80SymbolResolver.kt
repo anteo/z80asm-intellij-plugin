@@ -64,6 +64,7 @@ object Z80SymbolResolver {
     private val SOURCE_SYMBOLS_KEY = Key.create<CachedValue<Z80SourceSymbols>>("z80asm.source.symbols")
     private val EXX_SYMBOLS_KEY = Key.create<CachedValue<ExxSymbols>>("z80asm.exx.symbols")
     private val EXX_SCOPE_KEY = Key.create<CachedValue<List<PsiFile>>>("z80asm.exx.visible.files")
+    private val EXX_ALIAS_ARGUMENT_ERRORS_KEY = Key.create<CachedValue<Map<Int, String>>>("z80asm.exx.alias.argument.errors")
 
     private fun sourceSymbols(file: PsiFile): Z80SourceSymbols =
         CachedValuesManager.getManager(file.project).getCachedValue(file, SOURCE_SYMBOLS_KEY, {
@@ -79,6 +80,30 @@ object Z80SymbolResolver {
 
     internal fun isExxOptionalResultMarker(file: PsiFile, offset: Int): Boolean =
         exxSymbols(file).isOptionalResultMarker(offset)
+
+    internal fun isExxAliasType(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isAliasType(offset)
+
+    internal fun exxBindingError(file: PsiFile, offset: Int): String? = exxSymbols(file).bindingError(offset)
+
+    internal fun exxAliasArgumentError(file: PsiFile, offset: Int): String? =
+        CachedValuesManager.getManager(file.project).getCachedValue(file, EXX_ALIAS_ARGUMENT_ERRORS_KEY, {
+            val calls = exxSymbols(file).aliasCalls()
+            val errors = buildMap {
+                for ((name, argumentCount, aliases) in calls) {
+                    ProgressManager.checkCanceled()
+                    val signature = exxVisibleFiles(file).flatMap { exxSymbols(it).signatures(name) }
+                        .filter { it.size == argumentCount }.distinct().singleOrNull() ?: continue
+                    for ((position, offset, actual) in aliases) {
+                        val expected = signature[position]
+                        val layout = expected.layout ?: continue
+                        if (expected.register == actual.register && layout != actual.layout) {
+                            put(offset, "Argument requires layout $layout, got ${actual.layout ?: "an untyped register"}")
+                        }
+                    }
+                }
+            }
+            CachedValueProvider.Result.create(errors, *resolutionDependencies(file.project))
+        }, false)[offset]
 
     internal fun findAbiFile(file: PsiFile, path: String): PsiFile? {
         val target = if (path.startsWith('/')) LocalFileSystem.getInstance().findFileByPath(path)
@@ -114,7 +139,7 @@ object Z80SymbolResolver {
     internal fun isExxExternal(file: PsiFile, offset: Int): Boolean =
         file.language == ExxLanguage && exxSymbols(file).isExternalDeclaration(offset)
 
-    internal fun isExxMemberReference(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isMemberReference(offset)
+    internal fun isExxContextualReference(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isContextualReference(offset)
 
     internal fun refersToExxExternal(source: PsiElement, name: String, target: PsiElement): Boolean {
         val file = source.containingFile ?: return false

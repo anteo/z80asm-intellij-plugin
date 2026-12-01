@@ -11,12 +11,16 @@ import com.z80asm.plugin.psi.Z80Tokens
 
 /** A tolerant declaration scan for the editor, including incomplete procedure bodies. */
 internal class ExxSymbols(source: CharSequence) {
+    data class RegisterLocation(val register: String?, val layout: String?)
+    data class AliasArgument(val position: Int, val offset: Int, val location: RegisterLocation)
+    data class AliasCall(val name: String, val argumentCount: Int, val aliases: List<AliasArgument>)
     private data class Token(val text: String, val type: IElementType, val offset: Int, val newLine: Boolean)
     private data class Scope(val start: Int, var end: Int, val depth: Int, val literalType: String? = null)
     private data class Local(
         val symbol: Z80SourceSymbol, val scope: Scope, val layout: String? = null, val register: String? = null
     )
     private data class Name(val text: String, val start: Int, val end: Int)
+    private data class Parameter(val name: Token, val location: RegisterLocation)
     private data class Assembly(val range: TextRange, val source: Z80SourceSymbols, val symbols: Z80ResolvedSymbols)
 
     private val tokens = tokenize(source)
@@ -31,10 +35,15 @@ internal class ExxSymbols(source: CharSequence) {
     private val procedureNames = mutableSetOf<String>()
     private val optionalResultMarkers = mutableSetOf<Int>()
     private val procedureLabels = mutableMapOf<String, MutableList<Z80SourceSymbol>>()
+    private val procedureBodies = mutableListOf<Pair<Int, Scope>>()
+    private val signatures = mutableMapOf<String, MutableList<List<RegisterLocation>>>()
+    private val aliasTypes = mutableMapOf<Int, String>()
+    private val bindingErrors = mutableMapOf<Int, String>()
 
     init {
         val scopes = mutableListOf<Scope>()
         var procedure = ""
+        var parameterLayouts: Map<String, String> = emptyMap()
         var index = 0
         while (index < tokens.size) {
             ProgressManager.checkCanceled()
@@ -95,16 +104,30 @@ internal class ExxSymbols(source: CharSequence) {
                         if (close != null) {
                             val frame = if (external) close + 1 else afterClause(close + 1, "frame")
                             val body = afterClause(frame, "clobbers")
-                            if (external && tokens.getOrNull(body)?.type != ExxTokens.ARROW) {
+                            val definition = !external && tokens.getOrNull(body)?.text == "{"
+                            val declaration = external && tokens.getOrNull(body)?.type != ExxTokens.ARROW
+                            val parameters = if (definition || declaration) readParameters(nameIndex + 2, close) else emptyList()
+                            if (definition || declaration) {
+                                signatures.getOrPut(name.text) { mutableListOf() }.add(parameters.map { it.location })
+                            }
+                            if (declaration) {
                                 imports.add(declare(name, Z80SymbolType.LABEL))
                             }
-                            if (!external && tokens.getOrNull(body)?.text == "{") {
+                            if (definition) {
                                 global(name, Z80SymbolType.LABEL)
                                 procedureNames.add(name.text)
                                 procedure = name.text
                                 val scope = Scope(name.offset, source.length, 1)
                                 scopes.add(scope)
-                                addParameters(nameIndex + 2, close, scope)
+                                procedureBodies.add(tokens[body].offset to scope)
+                                for (param in parameters) {
+                                    val symbol = declare(param.name, Z80SymbolType.PARAMETER)
+                                    locals.add(Local(symbol, scope, param.location.layout, param.location.register))
+                                }
+                                parameterLayouts = parameters.mapNotNull { (_, location) ->
+                                    val (register, layout) = location
+                                    if (register != null && layout != null) register to layout else null
+                                }.toMap()
                                 index = body + 1
                                 continue
                             }
@@ -125,11 +148,16 @@ internal class ExxSymbols(source: CharSequence) {
                                 literalFields[token.offset] = "${scope.literalType}.${token.text}"
                             }
                         } else if (hasColon && token.isName()) {
+                            val end = addTypedBinding(index, scope)
+                            if (end != null) {
+                                index = end
+                                continue
+                            }
                             val label = declare(token, Z80SymbolType.LABEL)
                             locals.add(Local(label, scope))
                             procedureLabels.getOrPut(procedure) { mutableListOf() }.add(label)
                         } else if (isStatementStart(index)) {
-                            addBindings(index, scope)
+                            addBindings(index, scope, parameterLayouts)
                         }
                     }
                 }
@@ -144,8 +172,8 @@ internal class ExxSymbols(source: CharSequence) {
     fun externalDeclarations(name: String): List<Z80SourceSymbol> = imports.filter { it.name == name }
     fun imports(name: String): Boolean = imports.any { it.name == name }
     fun isExternalDeclaration(offset: Int): Boolean = imports.any { it.offset == offset }
-    fun isMemberReference(offset: Int): Boolean {
-        if (literalFields.containsKey(offset)) return true
+    fun isContextualReference(offset: Int): Boolean {
+        if (literalFields.containsKey(offset) || isAliasType(offset)) return true
         val index = tokens.binarySearchBy(offset) { it.offset }
         return tokens.getOrNull(index)?.isMemberName() == true &&
             tokens.getOrNull(index - 1)?.text in setOf(".", "->")
@@ -153,11 +181,41 @@ internal class ExxSymbols(source: CharSequence) {
     fun abiPaths(): Map<Int, String> = paths
     fun memberType(offset: Int): String? = memberTypes[offset]
     fun isProcedure(name: String): Boolean = name in procedureNames
+    fun isInsideProcedure(offset: Int): Boolean {
+        val index = procedureBodies.binarySearchBy(offset) { it.first }
+        val (start, scope) = procedureBodies.getOrNull(if (index >= 0) index else -index - 2) ?: return false
+        return offset > start && offset < scope.end
+    }
+
     fun isOptionalResultMarker(offset: Int): Boolean = offset in optionalResultMarkers
+    fun isAliasType(offset: Int): Boolean = offset in aliasTypes
+    fun bindingError(offset: Int): String? = bindingErrors[offset]
+    fun signatures(name: String): List<List<RegisterLocation>> = signatures[name].orEmpty()
     fun procedureLabel(name: String, ordinal: Int): Z80SourceSymbol? =
         procedureLabels[name]?.getOrNull(ordinal - 1)
 
+    fun aliasCalls(): List<AliasCall> = buildList {
+        if (locals.none { it.register != null }) return@buildList
+        for (index in tokens.indices) {
+            ProgressManager.checkCanceled()
+            val callee = tokens[index]
+            if (!callee.isName() || tokens.getOrNull(index + 1)?.text != "(" ||
+                callee.offset in declarations ||
+                tokens.getOrNull(index - 1)?.text in setOf(".", "->") ||
+                !isInsideProcedure(callee.offset)) continue
+            val arguments = callArguments(index + 1) ?: continue
+            val aliases = arguments.mapIndexedNotNull { position, range ->
+                val name = argumentBinding(range) ?: return@mapIndexedNotNull null
+                val local = visibleLocal(name.text, name.offset, false) ?: return@mapIndexedNotNull null
+                val register = local.register ?: return@mapIndexedNotNull null
+                AliasArgument(position, name.offset, RegisterLocation(register, local.layout))
+            }
+            if (aliases.isNotEmpty()) add(AliasCall(callee.text, arguments.size, aliases))
+        }
+    }
+
     fun localDefinitions(name: String, offset: Int): List<Z80SourceSymbol> {
+        if (isAliasType(offset)) return emptyList()
         val raw = assembly.firstOrNull { it.range.containsOffset(offset) }
         if (raw != null) {
             val relative = offset - raw.range.startOffset
@@ -186,6 +244,7 @@ internal class ExxSymbols(source: CharSequence) {
     }
 
     fun referenceName(name: String, offset: Int): String? {
+        aliasTypes[offset]?.let { return it }
         literalFields[offset]?.let { return it }
         if (assembly.any { it.range.containsOffset(offset) }) return name
         if (name.endsWith('\'')) return null
@@ -273,7 +332,7 @@ internal class ExxSymbols(source: CharSequence) {
         return tokens.size
     }
 
-    private fun addParameters(start: Int, end: Int, scope: Scope) {
+    private fun readParameters(start: Int, end: Int): List<Parameter> = buildList {
         for (index in start until end) {
             val name = tokens[index]
             if (!name.isName() || tokens[index - 1].text !in setOf("(", ",")) continue
@@ -282,11 +341,30 @@ internal class ExxSymbols(source: CharSequence) {
             val register = tokens.getOrNull(location + 1)?.text?.takeIf {
                 tokens.getOrNull(location)?.type == ExxTokens.ARROW && it != "stack"
             }
-            locals.add(Local(declare(name, Z80SymbolType.PARAMETER), scope, type?.text, register))
+            add(Parameter(name, RegisterLocation(register, type?.text)))
         }
     }
 
-    private fun addBindings(index: Int, scope: Scope) {
+    private fun addTypedBinding(index: Int, scope: Scope): Int? {
+        val type = qualifiedAt(index + 2) ?: return null
+        if (tokens.getOrNull(type.end)?.text != "→") return null
+        val registerIndex = type.end + 1
+        val register = tokens.getOrNull(registerIndex) ?: return null
+        if ((!register.isName() && !register.isResultSlot()) ||
+            (index + 1..registerIndex).any { tokens[it].newLine }) return null
+
+        for (segment in type.start until type.end step 2) {
+            aliasTypes[tokens[segment].offset] = type.text
+        }
+        if (register.text == "IX" || register.text == "IY") {
+            addBinding(tokens[index], scope, type.text, register.text)
+        } else {
+            bindingErrors[register.offset] = "A typed register alias requires IX or IY"
+        }
+        return registerIndex + 1
+    }
+
+    private fun addBindings(index: Int, scope: Scope, parameterLayouts: Map<String, String>) {
         val last = if (tokens[index].text == "(") matchingParen(index) ?: return else index
         if (tokens.getOrNull(last + 1)?.text != "→") return
         val names = if (last == index) listOf(tokens[index]) else tokens.subList(index + 1, last)
@@ -296,8 +374,58 @@ internal class ExxSymbols(source: CharSequence) {
             tokens.subList(location + 1, close).filter { it.text != "," }
         } else listOfNotNull(tokens.getOrNull(location))
         for ((alias, register) in names.filter { it.isName() }.zip(registers)) {
-            locals.add(Local(declare(alias, Z80SymbolType.PARAMETER), scope, register = register.text))
+            addBinding(alias, scope, parameterLayouts[register.text], register.text)
         }
+    }
+
+    private fun addBinding(alias: Token, scope: Scope, layout: String?, register: String) {
+        if (visibleLocal(alias.text, alias.offset, false) != null) {
+            bindingErrors[alias.offset] = "Register alias '${alias.text}' is already visible in this block"
+            return
+        }
+        locals.add(Local(declare(alias, Z80SymbolType.PARAMETER), scope, layout, register))
+    }
+
+    private fun callArguments(open: Int): List<IntRange>? {
+        val arguments = mutableListOf<IntRange>()
+        val brackets = ArrayDeque<String>()
+        var start = open + 1
+        for (index in start until tokens.size) {
+            ProgressManager.checkCanceled()
+            when (val token = tokens[index].text) {
+                "(" -> brackets.addLast(")")
+                "[" -> brackets.addLast("]")
+                "{" -> brackets.addLast("}")
+                ")", "]", "}" -> {
+                    if (brackets.isEmpty() && token == ")") {
+                        if (start < index) arguments.add(start until index)
+                        else if (arguments.isNotEmpty()) return null
+                        return arguments
+                    }
+                    if (brackets.removeLastOrNull() != token) return null
+                }
+                "," -> if (brackets.isEmpty()) {
+                    if (start == index) return null
+                    arguments.add(start until index)
+                    start = index + 1
+                }
+            }
+        }
+        return null
+    }
+
+    private fun argumentBinding(range: IntRange): Token? {
+        var start = range.first
+        var end = range.last
+        while (tokens[start].text == "(" && matchingParen(start) == end) {
+            if (tokens.getOrNull(start + 2)?.text == "=") {
+                return tokens[start + 1].takeIf { it.isName() }
+            }
+            start++
+            end--
+        }
+        if (start + 1 == end && tokens[start].type == ExxTokens.UPDATE_OPERATOR) start++
+        return tokens[start].takeIf { start == end && it.isName() }
     }
 
     private fun literalType(open: Int): String? {

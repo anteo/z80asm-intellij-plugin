@@ -46,7 +46,7 @@ internal class Z80SymbolPsi(type: IElementType, text: CharSequence) :
             return ExxAbiReference(this, TextRange.from(1, textLength - 2), path)
         }
         if (elementType == ExxTokens.REGISTER || elementType == ExxTokens.FLAG || elementType == ExxTokens.TYPE) {
-            if (!Z80SymbolResolver.isExxMemberReference(containingFile, textOffset)) return null
+            if (!Z80SymbolResolver.isExxContextualReference(containingFile, textOffset)) return null
         } else if (elementType != Z80Tokens.IDENTIFIER && elementType != ExxTokens.NAME &&
             elementType != ExxTokens.CONTEXTUAL_KEYWORD) return null
         if (declaration() != null && !Z80SymbolResolver.isExxExternal(containingFile, textOffset)) return null

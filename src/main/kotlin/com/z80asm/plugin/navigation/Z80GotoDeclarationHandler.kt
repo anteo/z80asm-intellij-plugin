@@ -41,7 +41,7 @@ class Z80GotoDeclarationHandler : GotoDeclarationHandler {
             return null
         }
         if ((type == ExxTokens.REGISTER || type == ExxTokens.FLAG || type == ExxTokens.TYPE) &&
-            !Z80SymbolResolver.isExxMemberReference(file, sourceElement.textOffset)) return null
+            !Z80SymbolResolver.isExxContextualReference(file, sourceElement.textOffset)) return null
 
         // 3. Resolve symbol names
         val rawText = sourceElement.text.trim()

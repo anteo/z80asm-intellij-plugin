@@ -12,7 +12,21 @@ class ExxAbiAnnotator : Annotator {
         when (element.node.elementType) {
             ExxTokens.STRING -> annotateUse(element, holder)
             ExxTokens.QUESTION_MARK -> annotateOptionalResult(element, holder)
+            ExxTokens.NAME, ExxTokens.CONTEXTUAL_KEYWORD, ExxTokens.REGISTER, ExxTokens.FLAG, ExxTokens.TYPE ->
+                annotateBinding(element, holder)
         }
+    }
+
+    private fun annotateBinding(element: PsiElement, holder: AnnotationHolder) {
+        val file = element.containingFile
+        val offset = element.textOffset
+        if (Z80SymbolResolver.isExxAliasType(file, offset)) {
+            holder.newSilentAnnotation(HighlightSeverity.INFORMATION).range(element)
+                .textAttributes(DefaultLanguageHighlighterColors.CLASS_NAME).create()
+        }
+        val error = Z80SymbolResolver.exxBindingError(file, offset)
+            ?: Z80SymbolResolver.exxAliasArgumentError(file, offset)
+        if (error != null) holder.newAnnotation(HighlightSeverity.ERROR, error).range(element).create()
     }
 
     private fun annotateUse(element: PsiElement, holder: AnnotationHolder) {
