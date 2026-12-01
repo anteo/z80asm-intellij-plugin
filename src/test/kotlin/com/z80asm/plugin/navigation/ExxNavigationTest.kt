@@ -11,6 +11,64 @@ import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
 class ExxNavigationTest : BasePlatformTestCase() {
+    fun testRelocatedAliasesKeepTheirDeclarationAndUpdateOnlyTheCurrentBlock() {
+        val file = myFixture.addFileToProject("relocation.exx", """
+            example(writing → C, count → B) {
+                observe(writing, count)
+                D ← writing
+                E ← count
+                if (writing${'$'}0) {
+                    B ← count
+                    observe(writing, count)
+                }
+                --count
+                observe(writing, count)
+                if (Z)
+                    C ← writing
+                observe(writing, count)
+                do {} while (Z)
+                C ← writing
+                observe(writing, count)
+            }
+        """.trimIndent())
+
+        val writing = target(file, "writing → C")
+        val count = target(file, "count → B")
+        val arrow = target(file, "D ← writing", "←")
+        assertEquals(ExxTokens.RELOCATE_OPERATOR, arrow.node.elementType)
+        assertNull(arrow.reference)
+        assertEquals(listOf(writing), targets(file, "D ← writing", "writing"))
+        assertEquals(listOf(writing), targets(file, "writing${'$'}0", "writing"))
+        assertEquals(listOf(count), targets(file, "E ← count", "count"))
+        assertEquals(listOf(count), targets(file, "--count", "count"))
+
+        val uses = ReferencesSearch.search(count, LocalSearchScope(file)).findAll().map { it.element.textOffset }.toSet()
+        val calls = Regex("observe\\(writing, count\\)").findAll(file.text).map { it.range.last - "count".length }.toSet()
+        assertEquals(calls + listOf("E ← count", "B ← count", "--count").map { offset(file, it, "count") }, uses)
+        assertEquals(listOf(listOf("C", "B"), listOf("D", "B"), listOf("D", "E"), listOf("D", "E"), listOf("C", "E")),
+            ExxSymbols(file.text).aliasCalls().filter { it.name == "observe" }.map { call ->
+                call.aliases.map { it.location.register }
+            })
+    }
+
+    fun testRelocationKeepsTheAliasTypeAndRequiresARegisterAliasOnTheRight() {
+        val file = myFixture.addFileToProject("typed_relocation.exx", """
+            const DEFAULT_COUNT = 1
+            struct STATE { config: u8 }
+            example(context: STATE → IX, slot: u8) frame(IX) {
+                IY ← context
+                A = context->config
+                B ← DEFAULT_COUNT
+                C ← slot
+            }
+        """.trimIndent())
+
+        assertEquals(listOf(target(file, "context: STATE")), targets(file, "IY ← context", "context"))
+        assertEquals(listOf(target(file, "config: u8")), targets(file, "context->config", "config"))
+        assertNull(targets(file, "B ← DEFAULT_COUNT", "DEFAULT_COUNT"))
+        assertNull(targets(file, "C ← slot", "slot"))
+    }
+
     fun testStackBuffersResolveWithinTheirOwnBlocks() {
         val file = myFixture.addFileToProject("stack_buffers.exx", """
             const SAMPLE_BYTES = 4

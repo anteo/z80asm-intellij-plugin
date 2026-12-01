@@ -22,7 +22,7 @@ internal object ExxSyntaxHighlighter : SyntaxHighlighterBase() {
         ExxTokens.STRING -> arrayOf(Colors.STRING)
         ExxTokens.TYPE -> arrayOf(Colors.CLASS_NAME)
         ExxTokens.REGISTER, ExxTokens.FLAG -> arrayOf(Z80SyntaxHighlighter.REGISTER)
-        ExxTokens.ARROW, ExxTokens.UPDATE_OPERATOR -> arrayOf(Colors.OPERATION_SIGN)
+        ExxTokens.ARROW, ExxTokens.RELOCATE_OPERATOR, ExxTokens.UPDATE_OPERATOR -> arrayOf(Colors.OPERATION_SIGN)
         ExxTokens.NUMBER -> arrayOf(Colors.NUMBER)
         ExxTokens.LINE_COMMENT -> arrayOf(Colors.LINE_COMMENT)
         ExxTokens.BLOCK_COMMENT -> arrayOf(Colors.BLOCK_COMMENT)

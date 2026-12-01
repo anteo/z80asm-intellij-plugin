@@ -42,6 +42,7 @@ internal object ExxTokens {
     val TYPE = referenceToken("EXX_TYPE")
     val NUMBER = token("EXX_NUMBER")
     val ARROW = token("EXX_ARROW")
+    val RELOCATE_OPERATOR = token("EXX_RELOCATE_OPERATOR")
     val UPDATE_OPERATOR = token("EXX_UPDATE_OPERATOR")
     val QUESTION_MARK = token("EXX_QUESTION_MARK")
     val PUNCTUATION = token("EXX_PUNCTUATION")

@@ -17,7 +17,8 @@ internal class ExxSymbols(source: CharSequence) {
     private data class Token(val text: String, val type: IElementType, val offset: Int, val newLine: Boolean)
     private data class Scope(val start: Int, var end: Int, val depth: Int, val literalType: String? = null)
     private data class Local(
-        val symbol: Z80SourceSymbol, val scope: Scope, val layout: String? = null, val register: String? = null
+        val symbol: Z80SourceSymbol, val scope: Scope, val layout: String? = null, val register: String? = null,
+        val visibleFrom: Int = symbol.offset
     )
     private data class Name(val text: String, val start: Int, val end: Int)
     private data class Parameter(val name: Token, val location: RegisterLocation)
@@ -41,6 +42,7 @@ internal class ExxSymbols(source: CharSequence) {
     private val aliasTypes = mutableMapOf<Int, String>()
     private val bindingErrors = mutableMapOf<Int, String>()
     private val stackBlockKeywords = mutableSetOf<Int>()
+    private val relocationOperands = mutableSetOf<Int>()
 
     init {
         val scopes = mutableListOf<Scope>()
@@ -164,6 +166,8 @@ internal class ExxSymbols(source: CharSequence) {
                             if (hasColon && token.isMemberName()) {
                                 literalFields[token.offset] = "${scope.literalType}.${token.text}"
                             }
+                        } else if (token.type == ExxTokens.RELOCATE_OPERATOR) {
+                            addRelocation(index, scope)
                         } else if (hasColon && token.isName()) {
                             val end = addTypedBinding(index, scope)
                             if (end != null) {
@@ -234,6 +238,9 @@ internal class ExxSymbols(source: CharSequence) {
 
     fun localDefinitions(name: String, offset: Int): List<Z80SourceSymbol> {
         if (isAliasType(offset)) return emptyList()
+        if (offset in relocationOperands) {
+            return listOfNotNull(visibleLocal(name, offset, false)?.takeIf { it.register != null }?.symbol)
+        }
         val raw = assembly.firstOrNull { it.range.containsOffset(offset) }
         if (raw != null) {
             val relative = offset - raw.range.startOffset
@@ -262,6 +269,7 @@ internal class ExxSymbols(source: CharSequence) {
     }
 
     fun referenceName(name: String, offset: Int): String? {
+        if (offset in relocationOperands) return null
         aliasTypes[offset]?.let { return it }
         literalFields[offset]?.let { return it }
         if (assembly.any { it.range.containsOffset(offset) }) return name
@@ -420,6 +428,54 @@ internal class ExxSymbols(source: CharSequence) {
         locals.add(Local(declare(alias, Z80SymbolType.PARAMETER), scope, layout, register))
     }
 
+    private fun addRelocation(operator: Int, scope: Scope) {
+        val destination = tokens.getOrNull(operator - 1) ?: return
+        val alias = tokens.getOrNull(operator + 1) ?: return
+        val next = tokens.getOrNull(operator + 2)
+        if (destination.type != ExxTokens.REGISTER || !alias.isName() || tokens[operator].newLine || alias.newLine ||
+            (next != null && !next.newLine && next.text != ";" && next.text != "}")) return
+
+        val start = operator - 1
+        val implicitBody = isUnbracedControlBody(start)
+        val afterLabel = tokens.getOrNull(start - 1)?.text == ":" &&
+            tokens.getOrNull(start - 2)?.let { declarations[it.offset]?.type } == Z80SymbolType.LABEL
+        if (!isStatementStart(start) && !implicitBody && !afterLabel) return
+
+        relocationOperands.add(alias.offset)
+        // A braceless branch ends with this statement. Its binding cannot affect the enclosing block.
+        if (implicitBody) return
+        val original = visibleLocal(alias.text, alias.offset, false) ?: return
+        if (original.register == null || original.register == destination.text) return
+        locals.add(original.copy(scope = scope, register = destination.text, visibleFrom = alias.offset + alias.text.length))
+    }
+
+    private fun isUnbracedControlBody(start: Int): Boolean {
+        val previous = tokens.getOrNull(start - 1)?.text
+        if (previous == "else") return true
+        if (previous != ")") return false
+        val keyword = openingDelimiter(start - 1, "(", ")") - 1
+        return when (tokens.getOrNull(keyword)?.text) {
+            "if", "repeat" -> true
+            "while" -> {
+                val before = keyword - 1
+                tokens.getOrNull(before)?.text != "}" ||
+                    tokens.getOrNull(openingDelimiter(before, "{", "}") - 1)?.text != "do"
+            }
+            else -> false
+        }
+    }
+
+    private fun openingDelimiter(end: Int, opening: String, closing: String): Int {
+        var depth = 0
+        for (index in end downTo 0) {
+            when (tokens[index].text) {
+                closing -> depth++
+                opening -> if (--depth == 0) return index
+            }
+        }
+        return -1
+    }
+
     private fun callArguments(open: Int): List<IntRange>? {
         val arguments = mutableListOf<IntRange>()
         val brackets = ArrayDeque<String>()
@@ -495,8 +551,8 @@ internal class ExxSymbols(source: CharSequence) {
         locals.filter {
             it.symbol.name == name && offset in it.scope.start until it.scope.end &&
                 (it.symbol.type == Z80SymbolType.LABEL) == label &&
-                (label || it.symbol.offset <= offset)
-        }.maxByOrNull { it.scope.depth }
+                (label || it.visibleFrom <= offset)
+        }.maxWithOrNull(compareBy<Local> { it.scope.depth }.thenBy { if (label) 0 else it.visibleFrom })
 
     private fun qualifyRaw(raw: Assembly, name: String, offset: Int): String =
         if (name.startsWith('@') || raw.source.moduleAt(offset).isEmpty()) name.removePrefix("@")
