@@ -78,6 +78,7 @@
                                 implementationClass="com.z80asm.plugin.documentation.Z80DocumentationProvider"/>
     <platform.backend.documentation.inlineDocumentationProvider
         implementation="com.z80asm.plugin.documentation.Z80InlineDocumentationProvider"/>
+    <highlightingPassFactory implementation="com.z80asm.plugin.documentation.Z80InlineMarkdownPassFactory"/>
 
     <!-- Go To Definition / Declaration Navigation -->
     <gotoDeclarationHandler implementation="com.z80asm.plugin.navigation.Z80GotoDeclarationHandler"/>

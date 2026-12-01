@@ -23,6 +23,7 @@ internal data class Z80MacroExport(val parameter: Int, val suffix: String, val t
 
 internal data class Z80MacroCall(
     val name: String,
+    val offset: Int,
     val arguments: List<Z80SourceSymbol?>
 ) {
     fun definitions(exports: List<Z80MacroExport>): List<Z80SourceSymbol> = exports.mapNotNull { export ->
@@ -145,7 +146,7 @@ internal class Z80SourceSymbols(text: CharSequence) {
                             argument?.let { Z80SourceSymbol(it.name, Z80SymbolType.LABEL, it.offset, module) }
                         }
                         if (args.any { it != null }) {
-                            val call = Z80MacroCall(first.name.lowercase(), args)
+                            val call = Z80MacroCall(first.name.lowercase(), first.offset, args)
                             calls.add(call)
                             args.filterNotNull().forEach { macroArguments[it.offset] = call }
                         }
@@ -159,6 +160,15 @@ internal class Z80SourceSymbols(text: CharSequence) {
         symbols.binarySearchBy(offset) { it.offset }.takeIf { it >= 0 }?.let(symbols::get)
 
     fun macroCallAt(offset: Int): Z80MacroCall? = macroArguments[offset]
+
+    fun procedureEntryOffsets(): List<Int> {
+        val globalLabels = symbols.asSequence()
+            .filter { it.type == Z80SymbolType.LABEL && !isLocalLabel(it.name) }.map { it.offset }
+        val romEntries = calls.asSequence()
+            .filter { it.name == "rom_entry" && it.arguments.firstOrNull()?.let { name -> !isLocalLabel(name.name) } == true }
+            .map { it.offset }
+        return (globalLabels + romEntries).sorted().toList()
+    }
 
     fun imports(name: String): Boolean =
         name in externalNames || (name in globalNames && symbols.none { it.name == name && it.type != Z80SymbolType.MODULE })

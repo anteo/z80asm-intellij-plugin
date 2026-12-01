@@ -76,6 +76,10 @@ object Z80SymbolResolver {
             CachedValueProvider.Result.create(ExxSymbols(file.viewProvider.contents), file)
         }, false)
 
+    internal fun isInsideExxProcedure(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isInsideProcedure(offset)
+
+    internal fun asmProcedureEntryOffsets(file: PsiFile): List<Int> = sourceSymbols(file).procedureEntryOffsets()
+
     internal fun abiUsePath(file: PsiFile, offset: Int): String? = exxSymbols(file).abiPaths()[offset]
 
     internal fun isExxOptionalResultMarker(file: PsiFile, offset: Int): Boolean =

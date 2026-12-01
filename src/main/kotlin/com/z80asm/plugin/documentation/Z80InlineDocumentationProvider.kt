@@ -14,36 +14,66 @@ import com.intellij.psi.util.CachedValuesManager
 import com.z80asm.plugin.Z80Language
 import com.z80asm.plugin.exx.ExxLanguage
 import com.z80asm.plugin.exx.ExxTokens
+import com.z80asm.plugin.navigation.Z80SymbolResolver
 import com.z80asm.plugin.psi.Z80Tokens
 
 internal class Z80InlineDocumentationProvider : InlineDocumentationProvider, DumbAware {
-    override fun inlineDocumentationItems(file: PsiFile): Collection<InlineDocumentation> {
-        if (file.language != Z80Language && file.language != ExxLanguage) return emptyList()
+    override fun inlineDocumentationItems(file: PsiFile): Collection<InlineDocumentation> =
+        Z80CommentDocumentation.inFile(file).blocks
+
+    override fun findInlineDocumentation(file: PsiFile, textRange: TextRange): InlineDocumentation? =
+        inlineDocumentationItems(file).firstOrNull { it.documentationRange == textRange }
+}
+
+internal object Z80CommentDocumentation {
+    data class InlineComment(val range: TextRange, val markdownOffset: Int, val markup: MarkdownRenderer.ParagraphMarkup)
+    data class Comments(val blocks: List<InlineDocumentation>, val lines: List<InlineComment>)
+
+    fun inFile(file: PsiFile): Comments {
+        if (file.language != Z80Language && file.language != ExxLanguage) return Comments(emptyList(), emptyList())
         return CachedValuesManager.getCachedValue(file) {
             CachedValueProvider.Result.create(collectComments(file), file)
         }
     }
 
-    override fun findInlineDocumentation(file: PsiFile, textRange: TextRange): InlineDocumentation? =
-        inlineDocumentationItems(file).firstOrNull { it.documentationRange == textRange }
-
-    private fun collectComments(file: PsiFile): List<InlineDocumentation> {
+    private fun collectComments(file: PsiFile): Comments {
         val source = file.viewProvider.contents
+        val exx = file.language == ExxLanguage
+        val asmEntries by lazy { Z80SymbolResolver.asmProcedureEntryOffsets(file) }
 
-        val result = mutableListOf<InlineDocumentation>()
+        val blocks = mutableListOf<InlineDocumentation>()
+        val lines = mutableListOf<InlineComment>()
         val markdown = StringBuilder()
         var blockStart = -1
         var blockEnd = 0
+        var markdownStart = 0
+        var lineCount = 0
+
+        fun addComment(start: Int, end: Int, text: String, contentStart: Int?) {
+            if (text.isBlank()) return
+            val range = TextRange(start, end)
+            val inProcedure = contentStart != null && if (exx) Z80SymbolResolver.isInsideExxProcedure(file, start)
+            else isInsideAsmProcedure(source, asmEntries, start, end)
+            if (inProcedure) {
+                val markup = MarkdownRenderer.singleLineMarkup(text)
+                if (markup != null) {
+                    if (markup.markers.isNotEmpty()) lines.add(InlineComment(range, contentStart - start, markup))
+                    return
+                }
+            }
+            blocks.add(Z80InlineComment(file.project, range, text))
+        }
 
         fun finishBlock() {
-            if (markdown.isNotBlank()) {
-                result.add(Z80InlineComment(file.project, TextRange(blockStart, blockEnd), markdown.toString()))
+            if (blockStart >= 0) {
+                addComment(blockStart, blockEnd, markdown.toString(), markdownStart.takeIf { lineCount == 1 })
             }
             markdown.clear()
             blockStart = -1
+            lineCount = 0
         }
 
-        val commentTokens = if (file.language == ExxLanguage) ExxTokens.COMMENTS else ASM_LINE_COMMENTS
+        val commentTokens = if (exx) ExxTokens.COMMENTS else ASM_LINE_COMMENTS
         for (comment in file.node.getChildren(commentTokens)) {
             ProgressManager.checkCanceled()
             val start = comment.startOffset
@@ -54,29 +84,46 @@ internal class Z80InlineDocumentationProvider : InlineDocumentationProvider, Dum
                 finishBlock()
                 val end = start + content.length
                 if (!content.endsWith("*/") || !endsCommentLine(source, end)) continue
-                val text = blockMarkdown(content.subSequence(2, content.length - 2).toString())
-                if (text.isNotBlank()) result.add(Z80InlineComment(file.project, TextRange(start, end), text))
+                val body = content.subSequence(2, content.length - 2).toString()
+                if (body.any { it == '\n' || it == '\r' }) {
+                    addComment(start, end, blockMarkdown(body), null)
+                } else {
+                    val text = body.trimStart()
+                    addComment(start, end, text, end - 2 - text.length)
+                }
                 continue
             }
             val prefixLength = when {
                 content.startsWith(";!") -> 2
                 content.startsWith(';') -> 1
-                file.language == ExxLanguage && content.startsWith("//") -> 2
+                exx && content.startsWith("//") -> 2
                 else -> continue
             }
 
             if (blockStart >= 0 && !LINE_GAP.matches(source.subSequence(blockEnd, start))) {
                 finishBlock()
             }
-            if (blockStart < 0) blockStart = start
-
             blockEnd = start + content.length
             val line = content.subSequence(prefixLength, content.length)
             // The first space separates the marker from Markdown. Further indentation is content.
-            markdown.appendLine(line.removePrefix(" "))
+            val text = line.removePrefix(" ")
+            if (blockStart < 0) {
+                blockStart = start
+                markdownStart = blockEnd - text.length
+            }
+            markdown.appendLine(text)
+            lineCount++
         }
         finishBlock()
-        return result
+        return Comments(blocks, lines)
+    }
+
+    private fun isInsideAsmProcedure(source: CharSequence, entries: List<Int>, start: Int, end: Int): Boolean {
+        val nextEntry = -entries.binarySearch(start) - 1
+        if (nextEntry <= 0) return false
+        val next = entries.getOrNull(nextEntry) ?: return true
+        // Comments immediately before the next entry describe that entry.
+        return source.subSequence(end, next).any { !it.isWhitespace() }
     }
 
     private fun startsCommentLine(source: CharSequence, offset: Int): Boolean {
@@ -113,8 +160,6 @@ internal class Z80InlineDocumentationProvider : InlineDocumentationProvider, Dum
         override fun renderText(): String = MarkdownRenderer.toInlineCommentHtml(markdown, project)
     }
 
-    private companion object {
-        val ASM_LINE_COMMENTS = TokenSet.create(Z80Tokens.COMMENT)
-        val LINE_GAP = Regex("""(?:\r\n|\n|\r)[ \t]*""")
-    }
+    private val ASM_LINE_COMMENTS = TokenSet.create(Z80Tokens.COMMENT)
+    private val LINE_GAP = Regex("""(?:\r\n|\n|\r)[ \t]*""")
 }
