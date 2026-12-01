@@ -11,6 +11,28 @@ import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
 class ExxNavigationTest : BasePlatformTestCase() {
+    fun testCountedAccumulatorRotationsAndWordShiftsUseExistingExpressionSyntax() {
+        val file = myFixture.addFileToProject("word_shift.exx", """
+            const STEPS = 3
+            example(x → BC, column → DE) {
+                rrca(STEPS)
+                rlca(1 + 1)
+                rra(0)
+                rla()
+                HL >>= STEPS
+                column = x >> STEPS
+            }
+        """.trimIndent())
+
+        val steps = target(file, "STEPS = 3")
+        for (snippet in listOf("rrca(STEPS)", "HL >>= STEPS", "x >> STEPS")) {
+            assertEquals(listOf(steps), targets(file, snippet, "STEPS"))
+        }
+        assertEquals(ExxTokens.POSTFIX_EXPRESSION, target(file, "rrca(STEPS)").node.treeParent.elementType)
+        assertEquals(ExxTokens.ASSIGNMENT, target(file, "HL >>= STEPS", ">>=").node.treeParent.elementType)
+        assertEquals(ExxTokens.BINARY_EXPRESSION, target(file, "x >> STEPS", ">>").node.treeParent.elementType)
+    }
+
     fun testMultiplicationGroupsExpressionsAndKeepsSymbolsNavigable() {
         val file = myFixture.addFileToProject("multiply.exx", """
             const FACTOR = 4
