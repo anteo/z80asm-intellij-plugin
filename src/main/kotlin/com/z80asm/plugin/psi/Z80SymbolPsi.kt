@@ -49,6 +49,8 @@ internal class Z80SymbolPsi(type: IElementType, text: CharSequence) :
             if (!Z80SymbolResolver.isExxContextualReference(containingFile, textOffset)) return null
         } else if (elementType != Z80Tokens.IDENTIFIER && elementType != ExxTokens.NAME &&
             elementType != ExxTokens.CONTEXTUAL_KEYWORD) return null
+        if (elementType == ExxTokens.NAME && textMatches("stack") &&
+            Z80SymbolResolver.isExxStackBlockKeyword(containingFile, textOffset)) return null
         if (declaration() != null && !Z80SymbolResolver.isExxExternal(containingFile, textOffset)) return null
         return Z80SymbolReference(this, TextRange.from(0, textLength), text)
     }

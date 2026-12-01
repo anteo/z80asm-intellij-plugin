@@ -11,6 +11,71 @@ import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
 class ExxNavigationTest : BasePlatformTestCase() {
+    fun testStackBuffersResolveWithinTheirOwnBlocks() {
+        val file = myFixture.addFileToProject("stack_buffers.exx", """
+            const SAMPLE_BYTES = 4
+            extern collect(buffer → IX, scratch → HL)
+            extern A stack(encoded → A)
+            extern fetch(value: u8 → stack[6])
+
+            read() {
+                stack(
+                    (SAMPLE_BYTES + 1) << 1,
+                    sample → IX
+                ) {
+                    stack(1, scratch → HL) {
+                        collect(sample, scratch)
+                    }
+                    sample[0] = 2
+                    A = *scratch
+                }
+                A = sample[1]
+                if (Z) stack(2, sample → IY) { sample[0] = 3 }
+                A = stack(A)
+            }
+        """.trimIndent())
+
+        val sample = target(file, "sample → IX")
+        val scratch = target(file, "scratch → HL) {", "scratch")
+        val sibling = target(file, "sample → IY")
+        val callSample = offset(file, "collect(sample, scratch)", "sample")
+        val storeSample = offset(file, "sample[0] = 2", "sample")
+        assertEquals(listOf(sample), targetsAt(file, callSample))
+        assertEquals(listOf(scratch), targets(file, "collect(sample, scratch)", "scratch"))
+        assertEquals(listOf(sibling), targets(file, "sample[0] = 3", "sample"))
+        assertNull(targets(file, "A = sample[1]", "sample"))
+        assertNull(targets(file, "A = *scratch", "scratch"))
+        assertEquals(setOf(callSample, storeSample), ReferencesSearch.search(sample, LocalSearchScope(file))
+            .findAll().map { it.element.textOffset }.toSet())
+
+        assertEquals(listOf(target(file, "SAMPLE_BYTES = 4")), targets(file, "SAMPLE_BYTES + 1"))
+        val block = target(file, "stack(\n", "stack")
+        assertTrue(Z80SymbolResolver.isExxStackBlockKeyword(file, block.textOffset))
+        assertNull(block.reference)
+        assertNull(targetsAt(file, block.textOffset))
+        assertEquals(listOf(target(file, "stack(encoded")), targets(file, "stack(A)"))
+        assertEquals(ExxTokens.CONTEXTUAL_KEYWORD, target(file, "stack[6]").node.elementType)
+    }
+
+    fun testInvalidStackBufferBindingsDoNotHideAnExistingAlias() {
+        val file = myFixture.addFileToProject("invalid_stack.exx", """
+            example(parameter → IY) {
+                stack(7, sample → IX) {
+                    stack(1, sample → HL) { A = sample[0] }
+                    stack(1, parameter → HL) { A = parameter[0] }
+                }
+                stack(7, invalid → BC) {}
+            }
+        """.trimIndent())
+
+        assertNotNull(Z80SymbolResolver.exxBindingError(file, offset(file, "sample → HL", "sample")))
+        assertNotNull(Z80SymbolResolver.exxBindingError(file, offset(file, "parameter → HL", "parameter")))
+        assertEquals("A stack buffer requires HL, IX or IY",
+            Z80SymbolResolver.exxBindingError(file, offset(file, "invalid → BC", "BC")))
+        assertEquals(listOf(target(file, "sample → IX")), targets(file, "A = sample[0]", "sample"))
+        assertEquals(listOf(target(file, "parameter → IY")), targets(file, "A = parameter[0]", "parameter"))
+    }
+
     fun testTypedRegisterAliasesUseTheirOwnLayoutAndScope() {
         val abi = myFixture.addFileToProject("video.abi", """
             layout VIDEO.SURFACE: 1 { map_id: u8 }

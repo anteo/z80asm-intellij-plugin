@@ -87,6 +87,8 @@ object Z80SymbolResolver {
 
     internal fun isExxAliasType(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isAliasType(offset)
 
+    internal fun isExxStackBlockKeyword(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isStackBlockKeyword(offset)
+
     internal fun exxBindingError(file: PsiFile, offset: Int): String? = exxSymbols(file).bindingError(offset)
 
     internal fun exxAliasArgumentError(file: PsiFile, offset: Int): String? =
@@ -215,6 +217,7 @@ object Z80SymbolResolver {
     private fun findFromExx(project: Project, file: PsiFile, name: String, offset: Int?): List<Z80SymbolDefinition> {
         val source = exxSymbols(file)
         val lookup = if (offset == null) name else {
+            if (source.isStackBlockKeyword(offset)) return emptyList()
             source.localDefinitions(name, offset).takeIf { it.isNotEmpty() }?.let { locals ->
                 return locals.map { toDefinition(file, it, it.name) }
             }

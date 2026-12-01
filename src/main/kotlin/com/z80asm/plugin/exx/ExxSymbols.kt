@@ -21,6 +21,7 @@ internal class ExxSymbols(source: CharSequence) {
     )
     private data class Name(val text: String, val start: Int, val end: Int)
     private data class Parameter(val name: Token, val location: RegisterLocation)
+    private data class StackBlock(val body: Int, val alias: Token, val register: Token)
     private data class Assembly(val range: TextRange, val source: Z80SourceSymbols, val symbols: Z80ResolvedSymbols)
 
     private val tokens = tokenize(source)
@@ -39,6 +40,7 @@ internal class ExxSymbols(source: CharSequence) {
     private val signatures = mutableMapOf<String, MutableList<List<RegisterLocation>>>()
     private val aliasTypes = mutableMapOf<Int, String>()
     private val bindingErrors = mutableMapOf<Int, String>()
+    private val stackBlockKeywords = mutableSetOf<Int>()
 
     init {
         val scopes = mutableListOf<Scope>()
@@ -138,6 +140,21 @@ internal class ExxSymbols(source: CharSequence) {
                 }
             } else {
                 val scope = scopes.last()
+                if (scope.literalType == null && token.text == "stack") {
+                    val stack = readStackBlock(index)
+                    if (stack != null) {
+                        stackBlockKeywords.add(token.offset)
+                        val bodyScope = Scope(tokens[stack.body].offset, source.length, scopes.size + 1)
+                        if (stack.register.text in STACK_POINTER_REGISTERS) {
+                            addBinding(stack.alias, bodyScope, null, stack.register.text)
+                        } else {
+                            bindingErrors[stack.register.offset] = "A stack buffer requires HL, IX or IY"
+                        }
+                        scopes.add(bodyScope)
+                        index = stack.body + 1
+                        continue
+                    }
+                }
                 when (token.text) {
                     "{" -> scopes.add(Scope(token.offset, source.length, scopes.size + 1, literalType(index)))
                     "}" -> scopes.removeLast().end = token.offset
@@ -189,6 +206,7 @@ internal class ExxSymbols(source: CharSequence) {
 
     fun isOptionalResultMarker(offset: Int): Boolean = offset in optionalResultMarkers
     fun isAliasType(offset: Int): Boolean = offset in aliasTypes
+    fun isStackBlockKeyword(offset: Int): Boolean = offset in stackBlockKeywords
     fun bindingError(offset: Int): String? = bindingErrors[offset]
     fun signatures(name: String): List<List<RegisterLocation>> = signatures[name].orEmpty()
     fun procedureLabel(name: String, ordinal: Int): Z80SourceSymbol? =
@@ -200,7 +218,7 @@ internal class ExxSymbols(source: CharSequence) {
             ProgressManager.checkCanceled()
             val callee = tokens[index]
             if (!callee.isName() || tokens.getOrNull(index + 1)?.text != "(" ||
-                callee.offset in declarations ||
+                callee.offset in declarations || isStackBlockKeyword(callee.offset) ||
                 tokens.getOrNull(index - 1)?.text in setOf(".", "->") ||
                 !isInsideProcedure(callee.offset)) continue
             val arguments = callArguments(index + 1) ?: continue
@@ -364,6 +382,22 @@ internal class ExxSymbols(source: CharSequence) {
         return registerIndex + 1
     }
 
+    private fun readStackBlock(index: Int): StackBlock? {
+        val open = tokens.getOrNull(index + 1) ?: return null
+        if (open.text != "(" || open.newLine) return null
+        val arguments = callArguments(index + 1) ?: return null
+        if (arguments.size != 2) return null
+        val binding = arguments[1]
+        if (binding.last != binding.first + 2) return null
+        val alias = tokens[binding.first]
+        val arrow = tokens[binding.first + 1]
+        val register = tokens[binding.last]
+        val body = binding.last + 2
+        if (!alias.isName() || arrow.text != "→" || (!register.isName() && !register.isResultSlot()) ||
+            tokens.getOrNull(body)?.text != "{") return null
+        return StackBlock(body, alias, register)
+    }
+
     private fun addBindings(index: Int, scope: Scope, parameterLayouts: Map<String, String>) {
         val last = if (tokens[index].text == "(") matchingParen(index) ?: return else index
         if (tokens.getOrNull(last + 1)?.text != "→") return
@@ -519,6 +553,7 @@ internal class ExxSymbols(source: CharSequence) {
 
     private companion object {
         val ABI_ESCAPE = Regex("""\\(["\\])""")
+        val STACK_POINTER_REGISTERS = setOf("HL", "IX", "IY")
 
         fun tokenize(source: CharSequence): List<Token> = buildList {
             val lexer = ExxLexer().apply { start(source) }
