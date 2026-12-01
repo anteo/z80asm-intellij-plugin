@@ -46,7 +46,7 @@ class ExxFindUsagesProvider : Z80FindUsagesProvider() {
         ExxTokens.COMMENTS,
         ExxTokens.STRINGS
     ) {
-        override fun getVersion(): Int = 2
+        override fun getVersion(): Int = 3
     }
 }
 

@@ -16,6 +16,8 @@ internal class ExxSymbols(source: CharSequence) {
     data class AliasCall(val name: String, val argumentCount: Int, val aliases: List<AliasArgument>, val targetType: String?)
     data class ProcedureType(val symbol: Z80SourceSymbol, val parameters: List<RegisterLocation>)
     data class TypedRegister(val type: String, val register: String)
+    data class ViaClause(val macro: String, val operands: List<String>)
+    data class ViaReference(val name: String, val macro: Boolean = false)
 
     private data class Token(val text: String, val type: IElementType, val offset: Int, val newLine: Boolean)
     private data class Scope(val start: Int, var end: Int, val depth: Int, val literalType: String? = null)
@@ -48,6 +50,9 @@ internal class ExxSymbols(source: CharSequence) {
     private val bindingErrors = mutableMapOf<Int, String>()
     private val stackBlockKeywords = mutableSetOf<Int>()
     private val relocationOperands = mutableSetOf<Int>()
+    private val viaClauses = mutableMapOf<Int, ViaClause>()
+    private val viaReferences = mutableMapOf<Int, ViaReference>()
+    private val viaKeywords = mutableSetOf<Int>()
 
     init {
         val scopes = mutableListOf<Scope>()
@@ -132,6 +137,10 @@ internal class ExxSymbols(source: CharSequence) {
                             }
                             if (external && declaration) {
                                 imports.add(declare(name, Z80SymbolType.LABEL))
+                                if (tokens.getOrNull(body)?.text == "via") {
+                                    index = readViaClause(body, name)
+                                    continue
+                                }
                             }
                             if (definition) {
                                 global(name, Z80SymbolType.LABEL)
@@ -210,7 +219,7 @@ internal class ExxSymbols(source: CharSequence) {
     fun imports(name: String): Boolean = imports.any { it.name == name }
     fun isExternalDeclaration(offset: Int): Boolean = imports.any { it.offset == offset }
     fun isContextualReference(offset: Int): Boolean {
-        if (literalFields.containsKey(offset) || isTypeReference(offset)) return true
+        if (literalFields.containsKey(offset) || isTypeReference(offset) || viaReference(offset) != null) return true
         val index = tokens.binarySearchBy(offset) { it.offset }
         return tokens.getOrNull(index)?.isMemberName() == true &&
             tokens.getOrNull(index - 1)?.text in setOf(".", "->")
@@ -231,6 +240,10 @@ internal class ExxSymbols(source: CharSequence) {
     fun typedRegister(offset: Int): TypedRegister? = typedRegisters[offset]
     fun signatures(name: String): List<List<RegisterLocation>> = signatures[name].orEmpty()
     fun procedureTypes(name: String): List<ProcedureType> = procedureTypes[name].orEmpty()
+    fun viaClause(externalOffset: Int): ViaClause? = viaClauses[externalOffset]
+    fun viaReference(offset: Int): ViaReference? = viaReferences[offset]
+    fun viaError(offset: Int): String? = if (offset in viaKeywords) bindingErrors[offset]
+        else "The 'via' clause belongs on an extern procedure declaration"
     fun procedureLabel(name: String, ordinal: Int): Z80SourceSymbol? =
         procedureLabels[name]?.getOrNull(ordinal - 1)
 
@@ -397,6 +410,57 @@ internal class ExxSymbols(source: CharSequence) {
         }
     }
 
+    private fun readViaClause(start: Int, procedure: Token): Int {
+        val keyword = tokens[start].offset
+        viaKeywords.add(keyword)
+        val macro = tokens.getOrNull(start + 1)?.takeIf { !it.newLine && it.isMemberName() }
+        if (macro == null) {
+            bindingErrors[keyword] = "Expected an assembler macro after 'via'"
+            return start + 1
+        }
+        viaReferences[macro.offset] = ViaReference(macro.text, macro = true)
+        val open = tokens.getOrNull(start + 2)
+        if (open?.text != "(" || open.newLine) {
+            viaClauses[procedure.offset] = ViaClause(macro.text, listOf(procedure.text))
+            return viaEnd(start + 2, keyword)
+        }
+
+        val ranges = callArguments(start + 2, allowTrailingComma = true)
+        if (ranges == null) {
+            bindingErrors[keyword] = "Expected a parenthesized list of assembler symbols or integer literals"
+            return start + 2
+        }
+        val operands = mutableListOf<String>()
+        for (range in ranges) {
+            val first = tokens[range.first]
+            if (first.type == ExxTokens.NUMBER && range.first == range.last) {
+                operands.add(first.text)
+            } else {
+                val symbol = qualifiedAt(range.first)
+                if (symbol == null || symbol.end != range.last + 1) {
+                    bindingErrors[keyword] = "Macro operands must be assembler symbols or integer literals"
+                    continue
+                }
+                operands.add(symbol.text)
+                for (segment in symbol.start until symbol.end step 2) {
+                    viaReferences[tokens[segment].offset] = ViaReference(symbol.text)
+                }
+            }
+        }
+        if (keyword !in bindingErrors) viaClauses[procedure.offset] = ViaClause(macro.text, operands)
+        val afterLastOperand = (ranges.lastOrNull()?.last ?: start + 2) + 1
+        val close = afterLastOperand + if (tokens[afterLastOperand].text == ",") 1 else 0
+        return viaEnd(close + 1, keyword)
+    }
+
+    private fun viaEnd(index: Int, keyword: Int): Int {
+        val next = tokens.getOrNull(index)
+        if (next != null && !next.newLine && next.text != ";") {
+            bindingErrors.putIfAbsent(keyword, "The 'via' clause must end the extern declaration")
+        }
+        return index
+    }
+
     private fun addTypedBinding(index: Int, scope: Scope): Int? {
         val type = qualifiedAt(index + 2) ?: return null
         if (tokens.getOrNull(type.end)?.text != "→") return null
@@ -501,7 +565,7 @@ internal class ExxSymbols(source: CharSequence) {
         return -1
     }
 
-    private fun callArguments(open: Int): List<IntRange>? {
+    private fun callArguments(open: Int, allowTrailingComma: Boolean = false): List<IntRange>? {
         val arguments = mutableListOf<IntRange>()
         val brackets = ArrayDeque<String>()
         var start = open + 1
@@ -514,7 +578,7 @@ internal class ExxSymbols(source: CharSequence) {
                 ")", "]", "}" -> {
                     if (brackets.isEmpty() && token == ")") {
                         if (start < index) arguments.add(start until index)
-                        else if (arguments.isNotEmpty()) return null
+                        else if (arguments.isNotEmpty() && !allowTrailingComma) return null
                         return arguments
                     }
                     if (brackets.removeLastOrNull() != token) return null

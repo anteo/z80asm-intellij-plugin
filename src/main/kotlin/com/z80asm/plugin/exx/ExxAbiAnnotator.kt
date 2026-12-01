@@ -12,6 +12,10 @@ class ExxAbiAnnotator : Annotator {
         when (element.node.elementType) {
             ExxTokens.STRING -> annotateUse(element, holder)
             ExxTokens.QUESTION_MARK -> annotateOptionalResult(element, holder)
+            ExxTokens.KEYWORD -> if (element.textMatches("via")) {
+                val error = Z80SymbolResolver.exxViaError(element.containingFile, element.textOffset)
+                if (error != null) holder.newAnnotation(HighlightSeverity.ERROR, error).range(element).create()
+            }
             ExxTokens.NAME, ExxTokens.CONTEXTUAL_KEYWORD, ExxTokens.REGISTER, ExxTokens.FLAG, ExxTokens.TYPE ->
                 annotateBinding(element, holder)
         }

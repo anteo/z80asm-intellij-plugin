@@ -14,7 +14,7 @@ internal class ExxParser : PsiParser {
         val expressions = Expressions(builder)
         while (!builder.eof()) {
             ProgressManager.checkCanceled()
-            if (!expressions.parse()) builder.advanceLexer()
+            if (!expressions.parseViaClause() && !expressions.parse()) builder.advanceLexer()
         }
         file.done(root)
         return builder.treeBuilt
@@ -23,6 +23,18 @@ internal class ExxParser : PsiParser {
     private class Expressions(private val builder: PsiBuilder) {
         private val token: String?
             get() = builder.tokenText.takeIf { builder.tokenType?.language == ExxLanguage }
+
+        fun parseViaClause(): Boolean {
+            if (builder.tokenType != ExxTokens.KEYWORD || token != "via") return false
+            val clause = builder.mark()
+            builder.advanceLexer()
+            if (!lineBreak() && NAMES.contains(builder.tokenType)) {
+                builder.advanceLexer()
+                if (token == "(" && !lineBreak()) delimited(")", 0)
+            }
+            clause.done(ExxTokens.VIA_CLAUSE)
+            return true
+        }
 
         fun parse(minimum: Int = 0, grouped: Boolean = false, depth: Int = 0): Boolean {
             var left = builder.mark()

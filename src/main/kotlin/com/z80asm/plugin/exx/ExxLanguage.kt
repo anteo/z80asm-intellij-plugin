@@ -61,6 +61,7 @@ internal object ExxTokens {
     val PREFIX_EXPRESSION = token("EXX_PREFIX_EXPRESSION")
     val GROUPED_EXPRESSION = token("EXX_GROUPED_EXPRESSION")
     val POSTFIX_EXPRESSION = token("EXX_POSTFIX_EXPRESSION")
+    val VIA_CLAUSE = token("EXX_VIA_CLAUSE")
 }
 
 class ExxParserDefinition : ParserDefinition {

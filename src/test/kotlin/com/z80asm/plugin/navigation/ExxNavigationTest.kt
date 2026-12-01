@@ -11,6 +11,86 @@ import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
 class ExxNavigationTest : BasePlatformTestCase() {
+    fun testViaResolvesAssemblerMacrosAndOperandsAndKeepsCallersOnExterns() {
+        val macros = myFixture.addFileToProject("calls.asm", """
+                macro ROM_FAR_CALL target?
+                    call target?
+                endm
+                macro RST8_CALL selector, byte
+                    db selector, byte
+                endm
+                macro EMPTY_CALL
+                    nop
+                endm
+                module rtc
+            READ_SELECTOR equ 7
+                endmodule
+            rst8_rtc_read:
+                ret
+        """.trimIndent())
+        myFixture.addFileToProject("not_a_macro.asm", "rom_far_call: nop")
+        val abi = myFixture.addFileToProject("far.abi", """
+            extern (CF, A, E) rst8_rtc_read(index → D)
+                clobbers(BC, F, AF', BC', DE', HL')
+                via rom_far_call
+            extern rtc_read() via rst8_call(rtc.read_selector, 0x07, 3,)
+            extern empty() via EMPTY_CALL()
+        """.trimIndent())
+        val caller = myFixture.addFileToProject("caller.exx", """
+            use "far.abi"
+            A read() {
+                (CF, A, E) = rst8_rtc_read((D = 1))
+                rtc_read()
+                empty()
+                return A
+            }
+        """.trimIndent())
+
+        val rom = target(macros, "ROM_FAR_CALL target?")
+        val rst = target(macros, "RST8_CALL selector")
+        val selector = target(macros, "READ_SELECTOR equ 7")
+        val external = target(abi, "rst8_rtc_read(index")
+        assertEquals(listOf(rom), targets(abi, "via rom_far_call", "rom_far_call"))
+        assertEquals(listOf(rst), targets(abi, "via rst8_call", "rst8_call"))
+        assertEquals(listOf(selector), targets(abi, "rtc.read_selector", "read_selector"))
+        assertEquals(listOf(external), targets(caller, "rst8_rtc_read((D"))
+        assertEquals(listOf(target(abi, "rtc_read() via rst8_call")), targets(caller, "rtc_read()"))
+        assertNull(target(abi, "0x07").reference)
+        val via = target(abi, "via rom_far_call")
+        assertEquals(ExxTokens.KEYWORD, via.node.elementType)
+        assertEquals(ExxTokens.VIA_CLAUSE, via.node.treeParent.elementType)
+
+        val symbols = ExxSymbols(abi.text)
+        assertEquals(listOf("rst8_rtc_read"), symbols.viaClause(external.textOffset)?.operands)
+        assertEquals(listOf("rtc.read_selector", "0x07", "3"),
+            symbols.viaClause(offset(abi, "extern rtc_read()", "rtc_read"))?.operands)
+        assertEquals(emptyList<String>(), symbols.viaClause(offset(abi, "extern empty()", "empty"))?.operands)
+        for ((target, reference) in listOf(rom to "rom_far_call", rst to "rst8_call", selector to "read_selector")) {
+            assertTrue(ReferencesSearch.search(target).findAll().any {
+                it.element.containingFile == abi && it.element.text == reference
+            })
+        }
+        assertTrue(ReferencesSearch.search(external).findAll().any { it.element.containingFile == caller })
+    }
+
+    fun testViaRejectsNonExternClausesAndNonLiteralOperands() {
+        val file = myFixture.addFileToProject("invalid_via.exx", """
+            provider() via INVALID {}
+            type HANDLER() via INVALID
+            extern malformed() via MACRO(1 + 2)
+            extern correct()
+                via MACRO()
+        """.trimIndent())
+
+        val symbols = ExxSymbols(file.text)
+        for (snippet in listOf("provider() via", "HANDLER() via")) {
+            assertEquals("The 'via' clause belongs on an extern procedure declaration",
+                symbols.viaError(offset(file, snippet, "via")))
+        }
+        assertNotNull(symbols.viaError(offset(file, "malformed() via", "via")))
+        assertNull(symbols.viaError(offset(file, "via MACRO()", "via")))
+    }
+
     fun testImportedProcedureTypesResolveThroughLocalCallBindings() {
         val layouts = myFixture.addFileToProject("abi/layouts.abi", "struct VID_CTX { gfx_pixel: u16 }")
         val types = myFixture.addFileToProject("abi/types.abi", """

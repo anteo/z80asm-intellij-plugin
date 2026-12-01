@@ -92,6 +92,8 @@ object Z80SymbolResolver {
 
     internal fun isExxStackBlockKeyword(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isStackBlockKeyword(offset)
 
+    internal fun exxViaError(file: PsiFile, offset: Int): String? = exxSymbols(file).viaError(offset)
+
     internal fun exxBindingError(file: PsiFile, offset: Int): String? {
         val source = exxSymbols(file)
         source.bindingError(offset)?.let { return it }
@@ -168,6 +170,7 @@ object Z80SymbolResolver {
         val targetFile = target.containingFile ?: return false
         if (source == target || file.language != ExxLanguage || !isExxExternal(targetFile, target.textOffset)) return false
         val symbols = exxSymbols(file)
+        if (symbols.viaReference(source.textOffset) != null) return false
         if (symbols.isTypeReference(source.textOffset) || symbols.localDefinitions(name, source.textOffset).isNotEmpty()) return false
         val lookup = symbols.referenceName(name, source.textOffset) ?: return false
         return exxSymbols(targetFile).declarationAt(target.textOffset)?.name == lookup && targetFile in exxVisibleFiles(file)
@@ -233,6 +236,7 @@ object Z80SymbolResolver {
     private fun findFromExx(project: Project, file: PsiFile, name: String, offset: Int?): List<Z80SymbolDefinition> {
         val source = exxSymbols(file)
         val lookup = if (offset == null) name else {
+            source.viaReference(offset)?.let { return findViaDefinitions(project, it) }
             if (source.isStackBlockKeyword(offset)) return emptyList()
             source.localDefinitions(name, offset).takeIf { it.isNotEmpty() }?.let { locals ->
                 return locals.map { toDefinition(file, it, it.name) }
@@ -253,6 +257,8 @@ object Z80SymbolResolver {
         val externals = visible.flatMap { candidate ->
             exxSymbols(candidate).externalDeclarations(lookup).map { toDefinition(candidate, it, it.name) }
         }
+        val via = externals.filter { exxSymbols(it.element.containingFile).viaClause(it.offset) != null }
+        if (via.isNotEmpty()) return via.filterNot { it.element.containingFile == file && it.offset == offset }
         val external = externals.isNotEmpty()
         val globals = visibleExxDefinitions(visible, lookup)
             .filterNot { external && it.second.type == Z80SymbolType.MODULE }
@@ -269,6 +275,22 @@ object Z80SymbolResolver {
             .ifEmpty { if (definitions.isEmpty()) emptyList() else findImportedExxDefinitions(project, lookup) }
             .ifEmpty { externals.filterNot { it.element.containingFile == file && it.offset == offset } }
     }
+
+    private fun findViaDefinitions(project: Project, reference: ExxSymbols.ViaReference): List<Z80SymbolDefinition> {
+        val names = listOf(reference.name)
+        val accepts: (Z80SymbolType) -> Boolean = if (reference.macro) {
+            { it == Z80SymbolType.MACRO }
+        } else {
+            { it in VIA_OPERAND_TYPES }
+        }
+        val scoped = findMatches(resolutionContext(project, null), null, names, accepts)
+        if (scoped.isNotEmpty() || DumbService.isDumb(project)) return scoped
+        return findMatches(projectResolutionContext(project), null, names, accepts)
+    }
+
+    private val VIA_OPERAND_TYPES = setOf(
+        Z80SymbolType.LABEL, Z80SymbolType.EQUATE, Z80SymbolType.DATA, Z80SymbolType.FIELD, Z80SymbolType.STRUCT
+    )
 
     private fun visibleExxDefinitions(files: List<PsiFile>, name: String): List<Pair<PsiFile, Z80SourceSymbol>> {
         fun exact(qualified: String) = files.flatMap { file ->
@@ -429,7 +451,7 @@ object Z80SymbolResolver {
     }
 
     private fun findMatches(
-        context: ResolutionContext, file: PsiFile?, names: List<String>
+        context: ResolutionContext, file: PsiFile?, names: List<String>, accepts: ((Z80SymbolType) -> Boolean)? = null
     ): List<Z80SymbolDefinition> {
         val unindexed = file?.takeUnless { context.symbols.containsKey(it) }?.let {
             val resolved = sourceSymbols(it).resolve(context.macros)
@@ -437,7 +459,8 @@ object Z80SymbolResolver {
         }.orEmpty()
 
         for (name in names) {
-            val matches = unindexed.filter { it.name.equals(name, true) } + context.names[name.lowercase()].orEmpty()
+            val named = unindexed.filter { it.name.equals(name, true) } + context.names[name.lowercase()].orEmpty()
+            val matches = if (accepts == null) named else named.filter { accepts(it.symbol.type) }
             if (matches.isEmpty()) continue
             val exact = matches.filter { it.name == name }
             val candidates = exact.ifEmpty { matches }
