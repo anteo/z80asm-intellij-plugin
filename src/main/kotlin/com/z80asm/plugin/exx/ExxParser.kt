@@ -1,0 +1,137 @@
+package com.z80asm.plugin.exx
+
+import com.intellij.lang.ASTNode
+import com.intellij.lang.PsiBuilder
+import com.intellij.lang.PsiParser
+import com.intellij.openapi.progress.ProgressManager
+import com.intellij.psi.tree.IElementType
+import com.intellij.psi.tree.TokenSet
+
+/** Groups expressions for the editor. Declaration and register semantics are handled separately. */
+internal class ExxParser : PsiParser {
+    override fun parse(root: IElementType, builder: PsiBuilder): ASTNode {
+        val file = builder.mark()
+        val expressions = Expressions(builder)
+        while (!builder.eof()) {
+            ProgressManager.checkCanceled()
+            if (!expressions.parse()) builder.advanceLexer()
+        }
+        file.done(root)
+        return builder.treeBuilt
+    }
+
+    private class Expressions(private val builder: PsiBuilder) {
+        private val token: String?
+            get() = builder.tokenText.takeIf { builder.tokenType?.language == ExxLanguage }
+
+        fun parse(minimum: Int = 0, grouped: Boolean = false, depth: Int = 0): Boolean {
+            var left = builder.mark()
+            if (!term(grouped, depth)) {
+                left.drop()
+                return false
+            }
+            while (grouped || !lineBreak()) {
+                val op = token ?: break
+                val assignment = op in ASSIGNMENTS
+                val precedence = if (assignment) 0 else PRECEDENCE[op] ?: break
+                if (precedence < minimum) break
+                builder.advanceLexer()
+                val right = (!assignment || grouped || !lineBreak()) &&
+                    parse(precedence + 1, grouped, depth + 1)
+                left.done(if (assignment) ExxTokens.ASSIGNMENT else ExxTokens.BINARY_EXPRESSION)
+                if (!right) return true
+                left = left.precede()
+            }
+            left.drop()
+            return true
+        }
+
+        private fun term(grouped: Boolean, depth: Int): Boolean {
+            if (depth >= MAX_DEPTH) return false
+            val term = builder.mark()
+            if (token in PREFIXES) {
+                builder.advanceLexer()
+                if (grouped || !lineBreak()) term(grouped, depth + 1)
+                term.done(ExxTokens.PREFIX_EXPRESSION)
+                return true
+            }
+            if (!atom(depth)) {
+                term.drop()
+                return false
+            }
+
+            var postfix = false
+            while (grouped || !lineBreak()) {
+                when (token) {
+                    "(", "[" -> delimited(if (token == "(") ")" else "]", depth)
+                    ".", "->" -> {
+                        builder.advanceLexer()
+                        if ((grouped || !lineBreak()) && NAMES.contains(builder.tokenType)) builder.advanceLexer()
+                    }
+                    "$" -> {
+                        builder.advanceLexer()
+                        atom(depth + 1)
+                    }
+                    "++", "--" -> builder.advanceLexer()
+                    else -> break
+                }
+                postfix = true
+            }
+            if (postfix) term.done(ExxTokens.POSTFIX_EXPRESSION) else term.drop()
+            return true
+        }
+
+        private fun atom(depth: Int): Boolean {
+            if (token == "(") {
+                val atom = builder.mark()
+                delimited(")", depth)
+                atom.done(ExxTokens.GROUPED_EXPRESSION)
+            } else if (ATOMS.contains(builder.tokenType) || token == "true" || token == "false") {
+                builder.advanceLexer()
+            } else return false
+            return true
+        }
+
+        private fun delimited(close: String, depth: Int) {
+            builder.advanceLexer()
+            while (token != close && parse(grouped = true, depth = depth + 1)) {
+                if (!take(",")) break
+            }
+            take(close)
+        }
+
+        private fun take(text: String): Boolean {
+            if (token != text) return false
+            builder.advanceLexer()
+            return true
+        }
+
+        private fun lineBreak(): Boolean {
+            var index = -1
+            while (true) {
+                val type = builder.rawLookup(index) ?: return false
+                if (!ExxTokens.WHITESPACE.contains(type) && !ExxTokens.COMMENTS.contains(type)) return false
+                val end = builder.rawTokenTypeStart(index + 1)
+                for (offset in builder.rawTokenTypeStart(index) until end) {
+                    if (builder.originalText[offset] in "\r\n") return true
+                }
+                index--
+            }
+        }
+    }
+
+    private companion object {
+        const val MAX_DEPTH = 128
+        val NAMES = TokenSet.create(ExxTokens.NAME, ExxTokens.CONTEXTUAL_KEYWORD, ExxTokens.REGISTER,
+            ExxTokens.FLAG, ExxTokens.TYPE)
+        val ATOMS = TokenSet.orSet(NAMES, TokenSet.create(ExxTokens.NUMBER, ExxTokens.STRING))
+        val PREFIXES = setOf("!", "~", "+", "-", "*", "&", "++", "--")
+        val ASSIGNMENTS = setOf("=", "^=", "+=", "-=", "*=", "&=", "|=", "<<=", ">>=")
+        // Increasing the minimum precedence for the right operand makes these operators left-associative.
+        val PRECEDENCE = mapOf(
+            "||" to 1, "&&" to 2, "|" to 3, "^" to 4, "&" to 5,
+            "==" to 6, "!=" to 6, "<" to 7, "<=" to 7, ">" to 7, ">=" to 7,
+            "<<" to 8, ">>" to 8, "+" to 9, "-" to 9, "*" to 10
+        )
+    }
+}

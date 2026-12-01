@@ -11,6 +11,46 @@ import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
 class ExxNavigationTest : BasePlatformTestCase() {
+    fun testMultiplicationGroupsExpressionsAndKeepsSymbolsNavigable() {
+        val file = myFixture.addFileToProject("multiply.exx", """
+            const FACTOR = 4
+            example(ptr → IX, mode_byte → B) {
+                A *= FACTOR
+                A = B * FACTOR
+                A = FACTOR * B
+                A = *ptr * 2
+                HL = (DE = u16(mode_byte)) * 4
+                return 1 + 3 * 5 * 7
+            }
+        """.trimIndent())
+
+        val update = target(file, "A *= FACTOR", "*=").node
+        assertEquals(ExxTokens.MULTIPLY_ASSIGN, update.elementType)
+        assertEquals("*=", update.text)
+        assertEquals(ExxTokens.ASSIGNMENT, update.treeParent.elementType)
+
+        val dereference = target(file, "*ptr", "*").node
+        assertEquals(ExxTokens.ASTERISK, dereference.elementType)
+        assertEquals(ExxTokens.PREFIX_EXPRESSION, dereference.treeParent.elementType)
+        assertEquals(ExxTokens.BINARY_EXPRESSION, dereference.treeParent.treeParent.elementType)
+        assertEquals("*ptr * 2", dereference.treeParent.treeParent.text.trim())
+        val product = target(file, ")) * 4", "*").node.treeParent
+        assertEquals(ExxTokens.GROUPED_EXPRESSION, product.firstChildNode.elementType)
+        assertEquals("(DE = u16(mode_byte)) * 4", product.text.trim())
+
+        val leftProduct = target(file, "3 * 5", "*").node.treeParent
+        assertEquals("3 * 5", leftProduct.text.trim())
+        assertEquals("3 * 5 * 7", leftProduct.treeParent.text.trim())
+        assertEquals("1 + 3 * 5 * 7", leftProduct.treeParent.treeParent.text.trim())
+
+        val factor = target(file, "FACTOR = 4")
+        for (expression in listOf("A *= FACTOR", "B * FACTOR", "FACTOR * B")) {
+            assertEquals(listOf(factor), targets(file, expression, "FACTOR"))
+        }
+        assertEquals(listOf(target(file, "ptr → IX")), targets(file, "*ptr", "ptr"))
+        assertEquals(listOf(target(file, "mode_byte → B")), targets(file, "u16(mode_byte)", "mode_byte"))
+    }
+
     fun testRelocatedAliasesKeepTheirDeclarationAndUpdateOnlyTheCurrentBlock() {
         val file = myFixture.addFileToProject("relocation.exx", """
             example(writing → C, count → B) {

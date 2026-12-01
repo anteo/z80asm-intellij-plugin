@@ -8,6 +8,7 @@ import com.intellij.platform.backend.documentation.DocumentationTarget
 import com.intellij.platform.backend.documentation.InlineDocumentation
 import com.intellij.platform.backend.documentation.InlineDocumentationProvider
 import com.intellij.psi.PsiFile
+import com.intellij.psi.SyntaxTraverser
 import com.intellij.psi.tree.TokenSet
 import com.intellij.psi.util.CachedValueProvider
 import com.intellij.psi.util.CachedValuesManager
@@ -74,7 +75,7 @@ internal object Z80CommentDocumentation {
         }
 
         val commentTokens = if (exx) ExxTokens.COMMENTS else ASM_LINE_COMMENTS
-        for (comment in file.node.getChildren(commentTokens)) {
+        for (comment in SyntaxTraverser.astTraverser(file.node).filterTypes(commentTokens::contains)) {
             ProgressManager.checkCanceled()
             val start = comment.startOffset
             val content = comment.chars

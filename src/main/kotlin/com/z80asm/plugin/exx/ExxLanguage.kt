@@ -5,6 +5,7 @@ import com.intellij.lang.ASTNode
 import com.intellij.lang.Commenter
 import com.intellij.lang.Language
 import com.intellij.lang.ParserDefinition
+import com.intellij.lang.PsiParser
 import com.intellij.openapi.fileTypes.LanguageFileType
 import com.intellij.openapi.project.Project
 import com.intellij.psi.FileViewProvider
@@ -14,7 +15,6 @@ import com.intellij.psi.tree.IFileElementType
 import com.intellij.psi.tree.ILeafElementType
 import com.intellij.psi.tree.TokenSet
 import com.z80asm.plugin.Z80FileType
-import com.z80asm.plugin.Z80Parser
 import com.z80asm.plugin.psi.Z80ElementImpl
 import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
@@ -44,6 +44,8 @@ internal object ExxTokens {
     val ARROW = token("EXX_ARROW")
     val RELOCATE_OPERATOR = token("EXX_RELOCATE_OPERATOR")
     val UPDATE_OPERATOR = token("EXX_UPDATE_OPERATOR")
+    val ASTERISK = token("EXX_ASTERISK")
+    val MULTIPLY_ASSIGN = token("EXX_MULTIPLY_ASSIGN")
     val QUESTION_MARK = token("EXX_QUESTION_MARK")
     val PUNCTUATION = token("EXX_PUNCTUATION")
     val ASM_OPEN = token("EXX_ASM_OPEN")
@@ -53,11 +55,17 @@ internal object ExxTokens {
     val COMMENTS = TokenSet.create(LINE_COMMENT, BLOCK_COMMENT, Z80Tokens.COMMENT, Z80Tokens.BLOCK_COMMENT)
     val STRINGS = TokenSet.create(STRING, Z80Tokens.STRING, Z80Tokens.CHARACTER)
     val WHITESPACE = TokenSet.create(TokenType.WHITE_SPACE, Z80Tokens.WHITESPACE, Z80Tokens.NEWLINE)
+
+    val BINARY_EXPRESSION = token("EXX_BINARY_EXPRESSION")
+    val ASSIGNMENT = token("EXX_ASSIGNMENT")
+    val PREFIX_EXPRESSION = token("EXX_PREFIX_EXPRESSION")
+    val GROUPED_EXPRESSION = token("EXX_GROUPED_EXPRESSION")
+    val POSTFIX_EXPRESSION = token("EXX_POSTFIX_EXPRESSION")
 }
 
 class ExxParserDefinition : ParserDefinition {
     override fun createLexer(project: Project?) = ExxLexer()
-    override fun createParser(project: Project?) = Z80Parser()
+    override fun createParser(project: Project?): PsiParser = ExxParser()
     override fun getFileNodeType() = FILE
     override fun getCommentTokens() = ExxTokens.COMMENTS
     override fun getWhitespaceTokens() = ExxTokens.WHITESPACE
