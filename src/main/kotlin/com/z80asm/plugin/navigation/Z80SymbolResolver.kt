@@ -254,11 +254,17 @@ object Z80SymbolResolver {
         // Nested fields are declared on their own type, not repeated on every owner.
         for (length in parts.lastIndex downTo 2) {
             var matches = exact(parts.take(length).joinToString(".")).filter { it.second.type == Z80SymbolType.FIELD }
-            for (member in parts.drop(length)) {
+            for (index in length until parts.size) {
                 if (matches.isEmpty()) break
+                val member = parts[index]
                 matches = matches.flatMap { (owner, field) ->
-                    val type = exxSymbols(owner).memberType(field.offset)
-                    if (type == null) emptyList() else exact("$type.$member")
+                    when (val type = exxSymbols(owner).memberType(field.offset)) {
+                        "u16" -> if (index == parts.lastIndex && member in setOf("lo", "hi")) {
+                            listOf(owner to field)
+                        } else emptyList()
+                        "u8", null -> emptyList()
+                        else -> exact("$type.$member")
+                    }
                 }
             }
             if (matches.isNotEmpty()) return matches.distinct()

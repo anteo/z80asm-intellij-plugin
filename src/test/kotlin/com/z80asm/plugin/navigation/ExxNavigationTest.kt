@@ -11,6 +11,30 @@ import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
 
 class ExxNavigationTest : BasePlatformTestCase() {
+    fun testFieldByteSelectorsResolveWordsAndPreserveRealLoAndHiFields() {
+        val file = myFixture.addFileToProject("field_bytes.exx", """
+            struct PARTS { lo: u8, hi: u8 }
+            struct DRAW { mode: u16, pixel: u8, pair: PARTS }
+            struct VID_CTX { draw: DRAW }
+            read(context: VID_CTX → IY) {
+                A = context->draw.mode.lo
+                B = context->draw.mode.hi
+                C = context->draw.pair.lo
+                D = context->draw.pair.hi
+                A = context->draw.pixel.hi
+            }
+            A read_stack(value: DRAW) frame(IX) { return value.mode.hi }
+        """.trimIndent())
+
+        val word = target(file, "mode: u16")
+        assertEquals(listOf(word), targets(file, "context->draw.mode.lo", "lo"))
+        assertEquals(listOf(word), targets(file, "context->draw.mode.hi", "hi"))
+        assertEquals(listOf(word), targets(file, "value.mode.hi", "hi"))
+        assertEquals(listOf(target(file, "lo: u8")), targets(file, "context->draw.pair.lo", "lo"))
+        assertEquals(listOf(target(file, "hi: u8")), targets(file, "context->draw.pair.hi", "hi"))
+        assertNull(targets(file, "context->draw.pixel.hi", "hi"))
+    }
+
     fun testCountedAccumulatorRotationsAndWordShiftsUseExistingExpressionSyntax() {
         val file = myFixture.addFileToProject("word_shift.exx", """
             const STEPS = 3
