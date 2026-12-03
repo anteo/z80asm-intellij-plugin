@@ -704,7 +704,7 @@ internal class ExxSymbols(source: CharSequence) {
         if (previous != ")") return false
         val keyword = openingDelimiter(start - 1, "(", ")") - 1
         return when (tokens.getOrNull(keyword)?.text) {
-            "if", "repeat" -> true
+            "if", "for", "repeat" -> true
             "while" -> {
                 val before = keyword - 1
                 tokens.getOrNull(before)?.text != "}" ||

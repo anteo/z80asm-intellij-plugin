@@ -141,14 +141,39 @@ internal class ExxParser : PsiParser {
                 }
             }
             if (take("(")) {
-                if (!parse(grouped = true, depth = depth + 1)) builder.error("Expected a condition")
-                if (!take(")")) builder.error("Expected ')' after the condition")
-            } else builder.error("Expected a parenthesized condition")
+                if (keyword == "for") {
+                    parseForClause(";", depth + 1, operation = true)
+                    parseForClause(";", depth + 1, operation = false)
+                    parseForClause(")", depth + 1, operation = true)
+                } else {
+                    if (!parse(grouped = true, depth = depth + 1)) builder.error("Expected a condition")
+                    if (!take(")")) builder.error("Expected ')' after the condition")
+                }
+            } else {
+                builder.error(if (keyword == "for") "Expected '(' after for" else "Expected a parenthesized condition")
+            }
             if (keyword == "do") take(";")
             else if (!parseBody(depth + 1)) builder.error("Expected a statement or block")
             if (keyword == "if") parseElse(depth + 1)
             statement.done(if (keyword == "if") ExxTokens.IF_STATEMENT else ExxTokens.LOOP_STATEMENT)
             return true
+        }
+
+        private fun parseForClause(separator: String, depth: Int, operation: Boolean) {
+            if (take(separator)) return
+            val clause = builder.mark()
+            val kind = expression(minimum = 1, grouped = true, depth = depth)
+            if (operation && kind != null && token in ASSIGNMENTS) {
+                builder.advanceLexer()
+                if (!parse(minimum = 1, grouped = true, depth = depth)) builder.error("Expected an assignment value")
+                clause.done(ExxTokens.ASSIGNMENT)
+            } else {
+                clause.drop()
+                if (operation && kind != ExpressionKind.OPERATION) {
+                    builder.error("Expected an assignment, update, or call in the for header")
+                } else if (kind == null) builder.error("Expected a for condition")
+            }
+            if (!take(separator)) builder.error("Expected '$separator' in the for header")
         }
 
         private fun parseElse(depth: Int): Boolean {
@@ -223,11 +248,15 @@ internal class ExxParser : PsiParser {
             return true
         }
 
-        private fun parse(minimum: Int = 0, grouped: Boolean = false, depth: Int = 0): Boolean {
+        private fun parse(minimum: Int = 0, grouped: Boolean = false, depth: Int = 0): Boolean =
+            expression(minimum, grouped, depth) != null
+
+        private fun expression(minimum: Int, grouped: Boolean, depth: Int): ExpressionKind? {
             var left = builder.mark()
-            if (!term(grouped, depth)) {
+            var kind = term(grouped, depth)
+            if (kind == null) {
                 left.drop()
-                return false
+                return null
             }
             while (grouped || !lineBreak()) {
                 val op = token ?: break
@@ -238,30 +267,34 @@ internal class ExxParser : PsiParser {
                 val right = (!assignment || grouped || !lineBreak()) &&
                     ((op == "=" && parseTry(depth + 1, allowBlock = false)) || parse(precedence + 1, grouped, depth + 1))
                 left.done(if (assignment) ExxTokens.ASSIGNMENT else ExxTokens.BINARY_EXPRESSION)
-                if (!right) return true
+                kind = ExpressionKind.VALUE
+                if (!right) return kind
                 left = left.precede()
             }
             left.drop()
-            return true
+            return kind
         }
 
-        private fun term(grouped: Boolean, depth: Int): Boolean {
-            if (depth >= MAX_DEPTH) return false
+        private fun term(grouped: Boolean, depth: Int): ExpressionKind? {
+            if (depth >= MAX_DEPTH) return null
             val term = builder.mark()
             if (token in PREFIXES) {
+                val update = builder.tokenType == ExxTokens.UPDATE_OPERATOR
                 builder.advanceLexer()
                 if (grouped || !lineBreak()) term(grouped, depth + 1)
                 term.done(ExxTokens.PREFIX_EXPRESSION)
-                return true
+                return if (update) ExpressionKind.OPERATION else ExpressionKind.VALUE
             }
-            if (!atom(depth)) {
+            var kind = atom(depth)
+            if (kind == null) {
                 term.drop()
-                return false
+                return null
             }
 
             var postfix = false
             while (grouped || !lineBreak()) {
-                when (token) {
+                val suffix = token
+                when (suffix) {
                     "(" -> delimited(")") { parseCallArgument(depth + 1) }
                     "[" -> delimited("]") { parse(grouped = true, depth = depth + 1) }
                     ".", "->" -> {
@@ -276,20 +309,31 @@ internal class ExxParser : PsiParser {
                     else -> break
                 }
                 postfix = true
+                kind = if (suffix == "(" || suffix == "++" || suffix == "--") ExpressionKind.OPERATION else ExpressionKind.VALUE
             }
             if (postfix) term.done(ExxTokens.POSTFIX_EXPRESSION) else term.drop()
-            return true
+            return kind
         }
 
-        private fun atom(depth: Int): Boolean {
+        private fun atom(depth: Int): ExpressionKind? {
             if (token == "(") {
                 val atom = builder.mark()
-                delimited(")") { flagResultBinding() || parse(grouped = true, depth = depth + 1) }
+                var kind = ExpressionKind.VALUE
+                var first = true
+                delimited(")") {
+                    val item = if (flagResultBinding()) ExpressionKind.VALUE
+                    else expression(minimum = 0, grouped = true, depth = depth + 1) ?: return@delimited false
+                    if (first && token == ")") kind = item
+                    first = false
+                    true
+                }
                 atom.done(ExxTokens.GROUPED_EXPRESSION)
+                return kind
             } else if (ATOMS.contains(builder.tokenType) || token == "true" || token == "false") {
                 builder.advanceLexer()
-            } else return false
-            return true
+                return ExpressionKind.VALUE
+            }
+            return null
         }
 
         private fun parseCallArgument(depth: Int): Boolean {
@@ -351,6 +395,8 @@ internal class ExxParser : PsiParser {
         }
     }
 
+    private enum class ExpressionKind { VALUE, OPERATION }
+
     private companion object {
         const val MAX_DEPTH = 128
         val ALIAS_NAMES = TokenSet.create(ExxTokens.NAME, ExxTokens.CONTEXTUAL_KEYWORD)
@@ -359,7 +405,7 @@ internal class ExxParser : PsiParser {
         val ATOMS = TokenSet.orSet(NAMES, TokenSet.create(ExxTokens.NUMBER, ExxTokens.STRING))
         val PREFIXES = setOf("!", "~", "+", "-", "*", "&", "++", "--")
         val ASSIGNMENTS = setOf("=", "^=", "+=", "-=", "*=", "&=", "|=", "<<=", ">>=")
-        val CONTROLS = setOf("if", "while", "repeat", "do")
+        val CONTROLS = setOf("if", "while", "for", "repeat", "do")
         // Increasing the minimum precedence for the right operand makes these operators left-associative.
         val PRECEDENCE = mapOf(
             "||" to 1, "&&" to 2, "|" to 3, "^" to 4, "&" to 5,

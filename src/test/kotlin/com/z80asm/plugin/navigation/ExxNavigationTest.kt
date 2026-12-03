@@ -279,6 +279,55 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertEquals(listOf(target(file, "mode_byte → B")), targets(file, "u16(mode_byte)", "mode_byte"))
     }
 
+    fun testForLoopResolvesAliasesFieldsAndCallsInItsHeader() {
+        val file = myFixture.addFileToProject("for_loop.exx", """
+            struct DIAG_ROW { id: u16 }
+            const LIMIT = 4
+            extern reset(row: DIAG_ROW → IX)
+            run(row: DIAG_ROW → IX, device_id → A) {
+                for (row->id = 1; (device_id = row->id.lo) < LIMIT; ++row->id.lo) {
+                    *HL = A
+                    ++HL
+                }
+                for (reset(row); (A = B) < 4; B--) ++HL
+                for (; Z; reset(row)) break
+                for (;;) break
+            }
+        """.trimIndent())
+
+        assertNull(PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java))
+        val field = target(file, "id: u16")
+        val row = target(file, "run(row: DIAG_ROW", "row")
+        val condition = "(device_id = row->id.lo)"
+        val step = "++row->id.lo"
+        assertEquals(listOf(target(file, "device_id → A")), targets(file, condition, "device_id"))
+        for (reference in listOf(condition, step)) {
+            assertEquals(listOf(row), targets(file, reference, "row"))
+            assertEquals(listOf(field), targets(file, reference, "lo"))
+        }
+        assertEquals(listOf(target(file, "LIMIT = 4")), targets(file, "< LIMIT", "LIMIT"))
+        assertEquals(listOf(target(file, "reset(row: DIAG_ROW")), targets(file, "for (reset(row)", "reset"))
+        assertEquals(listOf(row), targets(file, "Z; reset(row)", "row"))
+
+        val keyword = target(file, "for (;;) break")
+        assertEquals(ExxTokens.KEYWORD, keyword.node.elementType)
+        assertEquals(ExxTokens.LOOP_STATEMENT, keyword.node.treeParent.elementType)
+        assertEquals("for (;;) break", keyword.node.treeParent.text)
+    }
+
+    fun testForLoopReportsMissingSeparatorsAndInvalidOperations() {
+        val file = myFixture.addFileToProject("invalid_for.exx", """
+            run() {
+                for (setup() Z; ++B) break
+                for (B = 0; Z step()) break
+                for (B; Z; A + 1) break
+            }
+        """.trimIndent())
+        val errors = PsiTreeUtil.findChildrenOfType(file, PsiErrorElement::class.java).map { it.errorDescription }
+        assertEquals(2, errors.count { it == "Expected ';' in the for header" })
+        assertEquals(2, errors.count { it == "Expected an assignment, update, or call in the for header" })
+    }
+
     fun testUnrollGroupsItsBlockAndPreservesSymbolNavigation() {
         val file = myFixture.addFileToProject("unroll.exx", """
             const STEPS = 3
