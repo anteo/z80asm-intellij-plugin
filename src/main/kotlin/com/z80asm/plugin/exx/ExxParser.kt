@@ -61,7 +61,7 @@ internal class ExxParser : PsiParser {
             builder.advanceLexer()
             if (!lineBreak() && NAMES.contains(builder.tokenType)) {
                 builder.advanceLexer()
-                if (token == "(" && !lineBreak()) delimited(")", 0)
+                if (token == "(" && !lineBreak()) delimited(")") { parse(grouped = true, depth = 1) }
             }
             clause.done(ExxTokens.VIA_CLAUSE)
             return true
@@ -119,7 +119,8 @@ internal class ExxParser : PsiParser {
             var postfix = false
             while (grouped || !lineBreak()) {
                 when (token) {
-                    "(", "[" -> delimited(if (token == "(") ")" else "]", depth)
+                    "(" -> delimited(")") { parseCallArgument(depth + 1) }
+                    "[" -> delimited("]") { parse(grouped = true, depth = depth + 1) }
                     ".", "->" -> {
                         builder.advanceLexer()
                         if ((grouped || !lineBreak()) && NAMES.contains(builder.tokenType)) builder.advanceLexer()
@@ -140,7 +141,7 @@ internal class ExxParser : PsiParser {
         private fun atom(depth: Int): Boolean {
             if (token == "(") {
                 val atom = builder.mark()
-                delimited(")", depth, tupleItems = true)
+                delimited(")") { flagResultBinding() || parse(grouped = true, depth = depth + 1) }
                 atom.done(ExxTokens.GROUPED_EXPRESSION)
             } else if (ATOMS.contains(builder.tokenType) || token == "true" || token == "false") {
                 builder.advanceLexer()
@@ -148,10 +149,24 @@ internal class ExxParser : PsiParser {
             return true
         }
 
-        private fun delimited(close: String, depth: Int, tupleItems: Boolean = false) {
+        private fun parseCallArgument(depth: Int): Boolean {
+            val argument = builder.mark()
+            if (!parse(minimum = 1, grouped = true, depth = depth)) {
+                argument.drop()
+                return false
+            }
+            if (take("=")) {
+                parse(minimum = 1, grouped = true, depth = depth)
+                argument.done(ExxTokens.ASSIGNMENT)
+            } else {
+                argument.drop()
+            }
+            return true
+        }
+
+        private inline fun delimited(close: String, parseItem: () -> Boolean) {
             builder.advanceLexer()
-            while (token != close) {
-                if (!(tupleItems && flagResultBinding()) && !parse(grouped = true, depth = depth + 1)) break
+            while (token != close && parseItem()) {
                 if (!take(",")) break
             }
             take(close)

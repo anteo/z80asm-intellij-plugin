@@ -39,7 +39,7 @@ class ExxAbiAnnotator : Annotator {
                 .textAttributes(DefaultLanguageHighlighterColors.LOCAL_VARIABLE).create()
         }
         val error = Z80SymbolResolver.exxBindingError(file, offset)
-            ?: Z80SymbolResolver.exxAliasArgumentError(file, offset)
+            ?: Z80SymbolResolver.exxCallArgumentError(file, offset)
         if (error != null) holder.newAnnotation(HighlightSeverity.ERROR, error).range(element).create()
     }
 

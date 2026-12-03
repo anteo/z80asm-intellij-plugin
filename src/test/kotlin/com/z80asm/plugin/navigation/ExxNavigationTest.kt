@@ -417,8 +417,8 @@ class ExxNavigationTest : BasePlatformTestCase() {
         val calls = Regex("observe\\(writing, count\\)").findAll(file.text).map { it.range.last - "count".length }.toSet()
         assertEquals(calls + listOf("E ← count", "B ← count", "--count").map { offset(file, it, "count") }, uses)
         assertEquals(listOf(listOf("C", "B"), listOf("D", "B"), listOf("D", "E"), listOf("D", "E"), listOf("C", "E")),
-            ExxSymbols(file.text).aliasCalls().filter { it.name == "observe" }.map { call ->
-                call.aliases.map { it.location.register }
+            ExxSymbols(file.text).calls().filter { it.name == "observe" }.map { call ->
+                call.arguments.map { it.location?.register }
             })
     }
 
@@ -505,6 +505,61 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertEquals(listOf(target(file, "parameter → IY")), targets(file, "A = parameter[0]", "parameter"))
     }
 
+    fun testInlineRegisterArgumentsAreGroupedByTheCalleeAbi() {
+        val abi = myFixture.addFileToProject("display.abi", """
+            struct SURFACE { page: u8 }
+            struct OTHER { mode: u8 }
+            extern set_display(mode → HL, pages → DE, windows → BC)
+            extern write_pair(high → D, low → E)
+            extern reversed(low → E, high → D)
+            extern nonadjacent(high → D, mode → A, low → E)
+            extern paint(pages → DE, surface: SURFACE → IY)
+            type PAINTER(pages → DE, surface: SURFACE → IY)
+        """.trimIndent())
+        val file = myFixture.addFileToProject("display.exx", """
+            use "display.abi"
+            const PAGE = 5
+            show(surface: OTHER → IY, pair → DE, painter: PAINTER → HL) {
+                set_display(HL = 0, pair.lo = 0, pair.hi = PAGE + 1, B = 1, C = 0xff)
+                set_display((HL = 0), DE, BC)
+                write_pair(pair)
+                write_pair(DE = 0x1234)
+                reversed(DE)
+                paint(E = 0, D = PAGE, surface)
+                painter(D = 2, E = 1, surface)
+                set_display(HL = 1, D = 9, D = 8, B = 2, C = 0)
+                write_pair(D)
+                nonadjacent(DE, A)
+            }
+        """.trimIndent())
+
+        val firstCall = "set_display(HL = 0, pair.lo = 0, pair.hi = PAGE + 1, B = 1, C = 0xff)"
+        val equals = target(file, "pair.hi = PAGE + 1", "=")
+        assertEquals(ExxTokens.EQUALS, equals.node.elementType)
+        val assignment = equals.node.treeParent
+        assertEquals(ExxTokens.ASSIGNMENT, assignment.elementType)
+        assertEquals(firstCall, assignment.treeParent.text)
+        assertEquals(listOf(target(abi, "set_display(mode")), targets(file, firstCall, "set_display"))
+        val pair = target(file, "pair → DE")
+        assertEquals(listOf(pair), targets(file, "pair.hi = PAGE", "pair"))
+        assertEquals(listOf(pair), targets(file, "write_pair(pair)", "pair"))
+        assertEquals(listOf(target(file, "PAGE = 5")), targets(file, "PAGE + 1", "PAGE"))
+        assertEquals(listOf(target(file, "painter: PAINTER")), targets(file, "painter(D = 2", "painter"))
+
+        fun error(text: String, token: String = text) = Z80SymbolResolver.exxCallArgumentError(file, offset(file, text, token))
+        for ((snippet, token) in listOf(firstCall to "set_display", "pair.hi = PAGE" to "pair",
+            "B = 1, C =" to "B", "set_display((HL = 0), DE, BC)" to "set_display", "write_pair(pair)" to "pair",
+            "write_pair(DE = 0x1234)" to "DE", "reversed(DE)" to "DE")) {
+            assertNull(error(snippet, token))
+        }
+        for (snippet in listOf("paint(E = 0, D = PAGE, surface)", "painter(D = 2, E = 1, surface)")) {
+            assertEquals("Argument requires layout SURFACE, got OTHER", error(snippet, "surface"))
+        }
+        assertEquals("Assignment to D requires an adjacent assignment to E for DE", error("D = 9", "D"))
+        assertEquals("write_pair expects 2 arguments", error("write_pair(D)", "write_pair"))
+        assertEquals("Argument expects D, got DE", error("nonadjacent(DE, A)", "DE"))
+    }
+
     fun testTypedRegisterAliasesUseTheirOwnLayoutAndScope() {
         val abi = myFixture.addFileToProject("video.abi", """
             layout VIDEO.SURFACE: 1 { map_id: u8 }
@@ -545,10 +600,10 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertNull(targets(source, "A = surface->map_id", "map_id"))
         assertNull(targetsAt(source, source.text.lastIndexOf("surface->map_id") + "surface->".length))
 
-        assertNull(Z80SymbolResolver.exxAliasArgumentError(source, offset(source, "inspect(surface)", "surface")))
+        assertNull(Z80SymbolResolver.exxCallArgumentError(source, offset(source, "inspect(surface)", "surface")))
         for (call in listOf("inspect(context)", "inspect((context = IY))")) {
             assertEquals("Argument requires layout VIDEO.SURFACE, got VID_CTX",
-                Z80SymbolResolver.exxAliasArgumentError(source, offset(source, call, "context")))
+                Z80SymbolResolver.exxCallArgumentError(source, offset(source, call, "context")))
         }
         assertNotNull(Z80SymbolResolver.exxBindingError(source, offset(source, "context: VIDEO.SURFACE → IY", "context")))
         assertNotNull(Z80SymbolResolver.exxBindingError(source, offset(source, "invalid: VIDEO.SURFACE → HL", "HL")))

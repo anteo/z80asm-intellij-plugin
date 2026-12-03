@@ -99,6 +99,7 @@ class ExxLexer : LexerBase() {
                 "++", "--" -> ExxTokens.UPDATE_OPERATOR
                 "*" -> ExxTokens.ASTERISK
                 "*=" -> ExxTokens.MULTIPLY_ASSIGN
+                "=" -> ExxTokens.EQUALS
                 "?" -> ExxTokens.QUESTION_MARK
                 else -> ExxTokens.PUNCTUATION
             }

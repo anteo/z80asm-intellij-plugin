@@ -64,7 +64,7 @@ object Z80SymbolResolver {
     private val SOURCE_SYMBOLS_KEY = Key.create<CachedValue<Z80SourceSymbols>>("z80asm.source.symbols")
     private val EXX_SYMBOLS_KEY = Key.create<CachedValue<ExxSymbols>>("z80asm.exx.symbols")
     private val EXX_SCOPE_KEY = Key.create<CachedValue<List<PsiFile>>>("z80asm.exx.visible.files")
-    private val EXX_ALIAS_ARGUMENT_ERRORS_KEY = Key.create<CachedValue<Map<Int, String>>>("z80asm.exx.alias.argument.errors")
+    private val EXX_CALL_ARGUMENT_ERRORS_KEY = Key.create<CachedValue<Map<Int, String>>>("z80asm.exx.call.argument.errors")
 
     private fun sourceSymbols(file: PsiFile): Z80SourceSymbols =
         CachedValuesManager.getManager(file.project).getCachedValue(file, SOURCE_SYMBOLS_KEY, {
@@ -105,29 +105,78 @@ object Z80SymbolResolver {
         else "A procedure pointer requires BC, DE, HL, IX or IY"
     }
 
-    internal fun exxAliasArgumentError(file: PsiFile, offset: Int): String? =
-        CachedValuesManager.getManager(file.project).getCachedValue(file, EXX_ALIAS_ARGUMENT_ERRORS_KEY, {
-            val calls = exxSymbols(file).aliasCalls()
+    internal fun exxCallArgumentError(file: PsiFile, offset: Int): String? =
+        CachedValuesManager.getManager(file.project).getCachedValue(file, EXX_CALL_ARGUMENT_ERRORS_KEY, {
+            val calls = exxSymbols(file).calls()
+            val visible = exxVisibleFiles(file).map(::exxSymbols)
             val errors = buildMap {
-                for ((name, argumentCount, aliases, targetType) in calls) {
+                for (call in calls) {
                     ProgressManager.checkCanceled()
-                    val visible = exxVisibleFiles(file)
-                    val indirect = targetType?.let { type ->
-                        visible.flatMap { owner -> exxSymbols(owner).procedureTypes(type).map { it.parameters } }
-                    }.orEmpty()
-                    val signatures = indirect.ifEmpty { visible.flatMap { exxSymbols(it).signatures(name) } }
-                    val signature = signatures.filter { it.size == argumentCount }.distinct().singleOrNull() ?: continue
-                    for ((position, offset, actual) in aliases) {
-                        val expected = signature[position]
-                        val layout = expected.layout ?: continue
-                        if (expected.register == actual.register && layout != actual.layout) {
-                            put(offset, "Argument requires layout $layout, got ${actual.layout ?: "an untyped register"}")
-                        }
+                    val declarations = if (call.target == null) {
+                        visible.flatMap { it.signatures(call.name) }
+                    } else {
+                        val type = call.target.layout.takeIf { call.target.register != null } ?: continue
+                        visible.flatMap { owner -> owner.procedureTypes(type).map { it.parameters } }
                     }
+                    val checks = declarations.distinct().map { checkExxArguments(call, it) }
+                    val check = checks.singleOrNull() ?: checks.filter { it.aligned }.singleOrNull() ?: continue
+                    putAll(check.errors)
                 }
             }
             CachedValueProvider.Result.create(errors, *resolutionDependencies(file.project))
         }, false)[offset]
+
+    private data class ExxArgumentCheck(val aligned: Boolean, val errors: Map<Int, String>)
+
+    private fun checkExxArguments(call: ExxSymbols.Call, parameters: List<ExxSymbols.RegisterLocation>): ExxArgumentCheck {
+        val errors = mutableMapOf<Int, String>()
+        var argumentIndex = 0
+        var parameterIndex = 0
+        while (argumentIndex < call.arguments.size && parameterIndex < parameters.size) {
+            val argument = call.arguments[argumentIndex++]
+            val parameter = parameters[parameterIndex++]
+            var expected = parameter.register ?: continue
+            val actual = argument.groupRegister
+            val expectedBytes = ExxSymbols.pairBytes(expected)
+            if (argument.assignment && actual != null && expectedBytes != null &&
+                (actual == expectedBytes.first || actual == expectedBytes.second)) {
+                val other = if (actual == expectedBytes.first) expectedBytes.second else expectedBytes.first
+                val next = call.arguments.getOrNull(argumentIndex)
+                if (next?.assignment != true || next.groupRegister != other) {
+                    errors[argument.offset] = "Assignment to $actual requires an adjacent assignment to $other for $expected"
+                    return ExxArgumentCheck(false, errors)
+                }
+                checkExxArgument(argument, actual, parameter.layout, errors)
+                checkExxArgument(next, other, parameter.layout, errors)
+                argumentIndex++
+                continue
+            }
+
+            val actualBytes = ExxSymbols.pairBytes(actual)
+            val nextRegister = parameters.getOrNull(parameterIndex)?.register
+            if (actual != null && actualBytes != null &&
+                ((expected == actualBytes.first && nextRegister == actualBytes.second) ||
+                    (expected == actualBytes.second && nextRegister == actualBytes.first))) {
+                expected = actual
+                parameterIndex++
+            }
+            checkExxArgument(argument, expected, parameter.layout, errors)
+        }
+        val aligned = argumentIndex == call.arguments.size && parameterIndex == parameters.size
+        if (!aligned) errors[call.offset] = "${call.name} expects ${parameters.size} arguments"
+        return ExxArgumentCheck(aligned, errors)
+    }
+
+    private fun checkExxArgument(
+        argument: ExxSymbols.CallArgument, expected: String, layout: String?, errors: MutableMap<Int, String>
+    ) {
+        val actual = argument.location ?: return
+        if (expected != actual.register) {
+            errors[argument.offset] = "Argument expects $expected, got ${actual.register}"
+        } else if (argument.alias && layout != null && layout != actual.layout) {
+            errors[argument.offset] = "Argument requires layout $layout, got ${actual.layout ?: "an untyped register"}"
+        }
+    }
 
     internal fun findAbiFile(file: PsiFile, path: String): PsiFile? {
         val target = if (path.startsWith('/')) LocalFileSystem.getInstance().findFileByPath(path)

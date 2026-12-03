@@ -46,6 +46,7 @@ internal object ExxTokens {
     val UPDATE_OPERATOR = token("EXX_UPDATE_OPERATOR")
     val ASTERISK = token("EXX_ASTERISK")
     val MULTIPLY_ASSIGN = token("EXX_MULTIPLY_ASSIGN")
+    val EQUALS = token("EXX_EQUALS")
     val QUESTION_MARK = token("EXX_QUESTION_MARK")
     val PUNCTUATION = token("EXX_PUNCTUATION")
     val ASM_OPEN = token("EXX_ASM_OPEN")

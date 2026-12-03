@@ -12,8 +12,14 @@ import com.z80asm.plugin.psi.Z80Tokens
 /** A tolerant declaration scan for the editor, including incomplete procedure bodies. */
 internal class ExxSymbols(source: CharSequence) {
     data class RegisterLocation(val register: String?, val layout: String?)
-    data class AliasArgument(val position: Int, val offset: Int, val location: RegisterLocation)
-    data class AliasCall(val name: String, val argumentCount: Int, val aliases: List<AliasArgument>, val targetType: String?)
+    data class CallArgument(
+        val offset: Int, val location: RegisterLocation? = null, val alias: Boolean = false,
+        val assignment: Boolean = false, val prefixUpdate: Boolean = false
+    ) {
+        val groupRegister: String?
+            get() = if (prefixUpdate) null else location?.register
+    }
+    data class Call(val name: String, val offset: Int, val arguments: List<CallArgument>, val target: RegisterLocation?)
     data class ProcedureType(val symbol: Z80SourceSymbol, val parameters: List<RegisterLocation>)
     data class TypedRegister(val type: String, val register: String)
     data class ViaClause(val macro: String, val operands: List<String>)
@@ -256,8 +262,7 @@ internal class ExxSymbols(source: CharSequence) {
     fun procedureLabel(name: String, ordinal: Int): Z80SourceSymbol? =
         procedureLabels[name]?.getOrNull(ordinal - 1)
 
-    fun aliasCalls(): List<AliasCall> = buildList {
-        if (locals.none { it.register != null }) return@buildList
+    fun calls(): List<Call> = buildList {
         for (index in tokens.indices) {
             ProgressManager.checkCanceled()
             val callee = tokens[index]
@@ -265,17 +270,9 @@ internal class ExxSymbols(source: CharSequence) {
                 callee.offset in declarations || isStackBlockKeyword(callee.offset) ||
                 tokens.getOrNull(index - 1)?.text in setOf(".", "->") ||
                 !isInsideProcedure(callee.offset)) continue
-            val arguments = callArguments(index + 1) ?: continue
-            val aliases = arguments.mapIndexedNotNull { position, range ->
-                val name = argumentBinding(range) ?: return@mapIndexedNotNull null
-                val local = visibleLocal(name.text, name.offset, false) ?: return@mapIndexedNotNull null
-                val register = local.register ?: return@mapIndexedNotNull null
-                AliasArgument(position, name.offset, RegisterLocation(register, local.layout))
-            }
-            if (aliases.isNotEmpty()) {
-                val targetType = visibleLocal(callee.text, callee.offset, false)?.takeIf { it.register != null }?.layout
-                add(AliasCall(callee.text, arguments.size, aliases, targetType))
-            }
+            val arguments = callArguments(index + 1, allowTrailingComma = true) ?: continue
+            val target = visibleLocal(callee.text, callee.offset, false)?.let { RegisterLocation(it.register, it.layout) }
+            add(Call(callee.text, callee.offset, arguments.map(::callArgument), target))
         }
     }
 
@@ -652,18 +649,35 @@ internal class ExxSymbols(source: CharSequence) {
         return null
     }
 
-    private fun argumentBinding(range: IntRange): Token? {
+    private fun callArgument(range: IntRange): CallArgument {
+        val unknown = CallArgument(tokens[range.first].offset)
         var start = range.first
         var end = range.last
-        while (tokens[start].text == "(" && matchingParen(start) == end) {
-            if (tokens.getOrNull(start + 2)?.text == "=") {
-                return tokens[start + 1].takeIf { it.isName() }
-            }
+        while (start < end && tokens[start].text == "(" && matchingParen(start) == end) {
             start++
             end--
         }
-        if (start + 1 == end && tokens[start].type == ExxTokens.UPDATE_OPERATOR) start++
-        return tokens[start].takeIf { start == end && it.isName() }
+        val prefixUpdate = tokens[start].type == ExxTokens.UPDATE_OPERATOR
+        if (prefixUpdate) start++
+        if (start > end) return unknown
+        val name = qualifiedAt(start) ?: return unknown
+        val assignment = !prefixUpdate && name.end < end && tokens[name.end].text == "="
+        if (name.end != end + 1 && !assignment) return unknown
+
+        val token = tokens[start]
+        val local = visibleLocal(token.text, token.offset, false)
+        val register = when (name.end - start) {
+            1 -> if (local != null) local.register else token.text.takeIf { token.isResultSlot() }
+            3 -> pairBytes(local?.register)?.let { (high, low) ->
+                when (tokens[start + 2].text) {
+                    "hi" -> high
+                    "lo" -> low
+                    else -> null
+                }
+            }
+            else -> null
+        } ?: return unknown
+        return CallArgument(token.offset, RegisterLocation(register, local?.layout), local != null, assignment, prefixUpdate)
     }
 
     private fun literalType(open: Int): String? {
@@ -755,11 +769,18 @@ internal class ExxSymbols(source: CharSequence) {
     private fun isStatementStart(index: Int): Boolean =
         tokens[index].newLine || tokens.getOrNull(index - 1)?.text in setOf("{", "}", ";")
 
-    private companion object {
-        val ABI_ESCAPE = Regex("""\\(["\\])""")
-        val STACK_POINTER_REGISTERS = setOf("HL", "IX", "IY")
+    companion object {
+        private val ABI_ESCAPE = Regex("""\\(["\\])""")
+        private val STACK_POINTER_REGISTERS = setOf("HL", "IX", "IY")
 
-        fun tokenize(source: CharSequence): List<Token> = buildList {
+        fun pairBytes(register: String?): Pair<String, String>? = when (register) {
+            "BC" -> "B" to "C"
+            "DE" -> "D" to "E"
+            "HL" -> "H" to "L"
+            else -> null
+        }
+
+        private fun tokenize(source: CharSequence): List<Token> = buildList {
             val lexer = ExxLexer().apply { start(source) }
             var newLine = true
             while (true) {
