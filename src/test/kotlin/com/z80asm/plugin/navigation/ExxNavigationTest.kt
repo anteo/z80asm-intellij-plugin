@@ -618,6 +618,40 @@ class ExxNavigationTest : BasePlatformTestCase() {
         }
     }
 
+    fun testGuardStackBufferIsVisibleInBothHooksOnly() {
+        val abi = myFixture.addFileToProject("map.abi", """
+            const MAP_CTX_SIZE = 8
+            extern map_save(window → B, buffer → IX)
+            extern map_restore(buffer → IX)
+            guard map_window(const window)
+                stack(MAP_CTX_SIZE + window, snapshot → IX) {
+                save { map_save(B = window, snapshot) }
+                restore { keep(AF) { map_restore(snapshot) } }
+            }
+        """.trimIndent())
+        val source = myFixture.addFileToProject("demo.exx", """
+            use "map.abi"
+            demo() {
+                keep(map_window(1)) { A = snapshot[0] }
+            }
+        """.trimIndent())
+
+        assertNull(PsiTreeUtil.findChildOfType(abi, PsiErrorElement::class.java))
+        val keyword = target(abi, "stack(MAP_CTX_SIZE", "stack")
+        assertTrue(Z80SymbolResolver.isExxBlockKeyword(abi, keyword.textOffset))
+        assertNull(keyword.reference)
+        assertEquals(listOf(target(abi, "MAP_CTX_SIZE = 8")), targets(abi, "MAP_CTX_SIZE + window", "MAP_CTX_SIZE"))
+        assertEquals(listOf(target(abi, "const window", "window")), targets(abi, "MAP_CTX_SIZE + window", "window"))
+
+        val snapshot = target(abi, "snapshot → IX")
+        val hooks = listOf("map_save(B = window, snapshot)", "map_restore(snapshot)")
+        for (hook in hooks) assertEquals(listOf(snapshot), targets(abi, hook, "snapshot"))
+        assertEquals(hooks.map { offset(abi, it, "snapshot") }.toSet(),
+            ReferencesSearch.search(snapshot, LocalSearchScope(abi)).findAll().map { it.element.textOffset }.toSet())
+        assertEquals(listOf(target(abi, "guard map_window", "map_window")), targets(source, "map_window(1)", "map_window"))
+        assertNull(targets(source, "snapshot[0]", "snapshot"))
+    }
+
     fun testRegisterDefaultsAreInheritedAndAppliedAfterPairGrouping() {
         val abi = myFixture.addFileToProject("write.abi", """
             const LIMIT_BASE = 78

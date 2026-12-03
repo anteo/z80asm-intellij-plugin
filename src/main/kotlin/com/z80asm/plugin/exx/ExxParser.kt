@@ -58,6 +58,7 @@ internal class ExxParser : PsiParser {
                 builder.advanceLexer()
                 true
             }
+            if (token == "stack") parse()
             if (take("{")) {
                 for (section in listOf("save", "restore")) {
                     while (token == ";") builder.advanceLexer()

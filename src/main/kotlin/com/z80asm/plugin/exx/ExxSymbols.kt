@@ -35,8 +35,8 @@ internal class ExxSymbols(source: CharSequence) {
         val visibleFrom: Int = symbol.offset
     )
     private data class Name(val text: String, val start: Int, val end: Int)
-    private data class StackBlock(val body: Int, val alias: Token, val register: Token)
-    private data class Guard(val name: Token, val body: Int, val parameters: List<Token>)
+    private data class StackBlock(val keyword: Int, val body: Int, val alias: Token, val register: Token)
+    private data class Guard(val name: Token, val body: Int, val parameters: List<Token>, val stack: StackBlock?)
     private data class Assembly(val range: TextRange, val source: Z80SourceSymbols, val symbols: Z80ResolvedSymbols)
 
     private val tokens = tokenize(source)
@@ -96,9 +96,10 @@ internal class ExxSymbols(source: CharSequence) {
                     if (guard != null) {
                         guardKeywords.add(token.offset)
                         guards.add(declare(guard.name, Z80SymbolType.GUARD))
-                        val scope = Scope(tokens[guard.body].offset, source.length, 1, guardBody = true)
+                        val scope = Scope(guard.name.offset, source.length, 1, guardBody = true)
                         scopes.add(scope)
                         for (parameter in guard.parameters) locals.add(Local(declare(parameter, Z80SymbolType.PARAMETER), scope))
+                        guard.stack?.let { addStackBinding(it, scope) }
                         procedure = ""
                         parameterLayouts = emptyMap()
                         index = guard.body + 1
@@ -206,13 +207,8 @@ internal class ExxSymbols(source: CharSequence) {
                 if (scope.literalType == null && token.text == "stack") {
                     val stack = readStackBlock(index)
                     if (stack != null) {
-                        stackBlockKeywords.add(token.offset)
                         val bodyScope = Scope(tokens[stack.body].offset, source.length, scopes.size + 1)
-                        if (stack.register.text in STACK_POINTER_REGISTERS) {
-                            addBinding(stack.alias, bodyScope, null, stack.register.text)
-                        } else {
-                            bindingErrors[stack.register.offset] = "A stack buffer requires HL, IX or IY"
-                        }
+                        addStackBinding(stack, bodyScope)
                         scopes.add(bodyScope)
                         index = stack.body + 1
                         continue
@@ -571,7 +567,16 @@ internal class ExxSymbols(source: CharSequence) {
         val body = binding.last + 2
         if (!alias.isName() || arrow.text != "→" || (!register.isName() && !register.isResultSlot()) ||
             tokens.getOrNull(body)?.text != "{") return null
-        return StackBlock(body, alias, register)
+        return StackBlock(tokens[index].offset, body, alias, register)
+    }
+
+    private fun addStackBinding(stack: StackBlock, scope: Scope) {
+        stackBlockKeywords.add(stack.keyword)
+        if (stack.register.text in STACK_POINTER_REGISTERS) {
+            addBinding(stack.alias, scope, null, stack.register.text, visibleFrom = tokens[stack.body].offset)
+        } else {
+            bindingErrors[stack.register.offset] = "A stack buffer requires HL, IX or IY"
+        }
     }
 
     private fun readGuard(index: Int): Guard? {
@@ -579,12 +584,13 @@ internal class ExxSymbols(source: CharSequence) {
         val open = index + 2
         if (tokens.getOrNull(open)?.text != "(") return null
         val close = matchingParen(open) ?: return null
-        val body = close + 1
+        val stack = if (tokens.getOrNull(close + 1)?.text == "stack") readStackBlock(close + 1) ?: return null else null
+        val body = stack?.body ?: close + 1
         if (tokens.getOrNull(body)?.text != "{") return null
         val parameters = callArguments(open, allowTrailingComma = true).orEmpty().mapNotNull { range ->
             tokens[range.last].takeIf { range.last == range.first + 1 && tokens[range.first].text == "const" && it.isName() }
         }
-        return Guard(name, body, parameters)
+        return Guard(name, body, parameters, stack)
     }
 
     private fun readGuardCalls(open: Int) {

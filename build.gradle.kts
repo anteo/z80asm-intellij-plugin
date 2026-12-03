@@ -6,7 +6,7 @@ plugins {
 }
 
 group = "com.z80asm.plugin"
-version = "1.3.3-exx.27"
+version = "1.3.3-exx.28"
 
 repositories {
     mavenCentral()
