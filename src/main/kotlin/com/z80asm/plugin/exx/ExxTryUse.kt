@@ -33,12 +33,7 @@ internal class ExxTryUse private constructor(
             val value = direct ?: expression
             val destination = value.treeParent?.takeIf { it.elementType == ExxTokens.ASSIGNMENT }?.syntaxChildren()
                 ?.takeIf { it.size == 3 && it[1].text == "=" && it[2] === value }?.first()
-            val owner = direct ?: if (destination != null) {
-                // Other expression parents mean this assignment is inside an argument or a condition.
-                var block = expression.treeParent?.treeParent
-                while (block?.elementType == ExxTokens.UNROLL_STATEMENT) block = block.treeParent
-                block?.takeIf { it.elementType == ExxTokens.TRY_BLOCK }
-            } else null
+            val owner = direct ?: if (destination != null) enclosingTry(expression.treeParent) else null
             val contract = owner?.findChildByType(ExxTokens.TRY_CONTRACT) ?: return null
             val parts = contract.syntaxChildren()
             if (parts.any { it.elementType == TokenType.ERROR_ELEMENT }) return null
@@ -47,6 +42,26 @@ internal class ExxTryUse private constructor(
             if (required.firstOrNull() != "CF") return null
             val capture = destination?.let { captureRegisters(it, symbols) }
             return ExxTryUse(required, direct != null, capture)
+        }
+
+        private fun enclosingTry(statement: ASTNode): ASTNode? {
+            var scope = statement.treeParent
+            while (scope != null) {
+                scope = when (scope.elementType) {
+                    ExxTokens.TRY_BODY -> return scope.treeParent
+                    ExxTokens.IF_STATEMENT, ExxTokens.LOOP_STATEMENT, ExxTokens.UNROLL_STATEMENT -> scope.treeParent
+                    ExxTokens.ELSE_CLAUSE -> {
+                        // A handler runs in the enclosing scope after the checked body's scope has ended.
+                        val owner = scope.treeParent ?: return null
+                        val parent = owner.treeParent
+                        if (owner.elementType == ExxTokens.TRY_CALL && parent?.elementType == ExxTokens.ASSIGNMENT) {
+                            parent.treeParent
+                        } else parent
+                    }
+                    else -> return null
+                }
+            }
+            return null
         }
 
         private fun captureRegisters(destination: ASTNode, symbols: ExxSymbols): List<String?> {

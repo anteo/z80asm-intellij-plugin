@@ -33,7 +33,7 @@ internal class ExxParser : PsiParser {
                         continue
                     }
                 }
-                if (depth < MAX_DEPTH && (parseUnroll(depth) || parseTry(depth, allowBlock = true))) continue
+                if (depth < MAX_DEPTH && parseControlStatement(depth)) continue
                 if (depth == 0 && braces == 0 && parseGuard()) continue
                 if (!parseViaClause() && !parseBitRange() && !parse()) builder.advanceLexer()
             }
@@ -109,13 +109,92 @@ internal class ExxParser : PsiParser {
                 builder.error("Expected a try contract")
             }
             contract.done(ExxTokens.TRY_CONTRACT)
-            if (allowBlock && take("{")) {
+            val type = if (allowBlock && token == "{") {
+                val body = builder.mark()
+                builder.advanceLexer()
                 parseItems(depth + 1)
-                statement.done(ExxTokens.TRY_BLOCK)
+                body.done(ExxTokens.TRY_BODY)
+                ExxTokens.TRY_BLOCK
             } else {
                 if (!parse(minimum = 1, depth = depth + 1)) builder.error("Expected a procedure call after try")
-                statement.done(ExxTokens.TRY_CALL)
+                ExxTokens.TRY_CALL
             }
+            if (!parseElse(depth + 1) && type == ExxTokens.TRY_CALL) take(";")
+            statement.done(type)
+            return true
+        }
+
+        private fun parseControlStatement(depth: Int): Boolean =
+            parseTry(depth, allowBlock = true) || parseUnroll(depth) || parseConditionalOrLoop(depth)
+
+        private fun parseConditionalOrLoop(depth: Int): Boolean {
+            val keyword = token
+            if (keyword !in CONTROLS) return false
+            val statement = builder.mark()
+            builder.advanceLexer()
+            if (keyword == "do") {
+                if (take("{")) parseItems(depth + 1) else builder.error("Expected a do block")
+                if (!take("while")) {
+                    builder.error("Expected 'while' after do block")
+                    statement.done(ExxTokens.LOOP_STATEMENT)
+                    return true
+                }
+            }
+            if (take("(")) {
+                if (!parse(grouped = true, depth = depth + 1)) builder.error("Expected a condition")
+                if (!take(")")) builder.error("Expected ')' after the condition")
+            } else builder.error("Expected a parenthesized condition")
+            if (keyword == "do") take(";")
+            else if (!parseBody(depth + 1)) builder.error("Expected a statement or block")
+            if (keyword == "if") parseElse(depth + 1)
+            statement.done(if (keyword == "if") ExxTokens.IF_STATEMENT else ExxTokens.LOOP_STATEMENT)
+            return true
+        }
+
+        private fun parseElse(depth: Int): Boolean {
+            if (token != "else") return false
+            val handler = builder.mark()
+            builder.advanceLexer()
+            if (!parseBody(depth)) builder.error("Expected a statement or block after else")
+            handler.done(ExxTokens.ELSE_CLAUSE)
+            return true
+        }
+
+        private fun parseBody(depth: Int): Boolean {
+            if (depth >= MAX_DEPTH) return false
+            if (take("{")) {
+                parseItems(depth + 1)
+                return true
+            }
+            if (parseControlStatement(depth)) return true
+            when (token) {
+                "break" -> builder.advanceLexer()
+                "return", "goto" -> {
+                    builder.advanceLexer()
+                    if (!lineBreak()) parse(depth = depth)
+                }
+                "keep", "stack", "asm" -> {
+                    if (token != "stack") builder.advanceLexer()
+                    parse(depth = depth)
+                    if (take("→") || take("->")) parse(depth = depth)
+                    if (take("clobbers")) parse(depth = depth)
+                    if (take("{")) parseItems(depth + 1)
+                    return true
+                }
+                else -> {
+                    if (!parse(depth = depth)) return false
+                    if (!lineBreak()) {
+                        if (take(":")) {
+                            val type = builder.mark()
+                            if (!lineBreak() && parse(minimum = 1, depth = depth) && take("→")) {
+                                type.drop()
+                                parse(depth = depth)
+                            } else type.rollbackTo()
+                        } else if (take("→") || take("←")) parse(depth = depth)
+                    }
+                }
+            }
+            take(";")
             return true
         }
 
@@ -280,6 +359,7 @@ internal class ExxParser : PsiParser {
         val ATOMS = TokenSet.orSet(NAMES, TokenSet.create(ExxTokens.NUMBER, ExxTokens.STRING))
         val PREFIXES = setOf("!", "~", "+", "-", "*", "&", "++", "--")
         val ASSIGNMENTS = setOf("=", "^=", "+=", "-=", "*=", "&=", "|=", "<<=", ">>=")
+        val CONTROLS = setOf("if", "while", "repeat", "do")
         // Increasing the minimum precedence for the right operand makes these operators left-associative.
         val PRECEDENCE = mapOf(
             "||" to 1, "&&" to 2, "|" to 3, "^" to 4, "&" to 5,

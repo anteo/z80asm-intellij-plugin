@@ -70,6 +70,10 @@ internal object ExxTokens {
     val TRY_CONTRACT = token("EXX_TRY_CONTRACT")
     val TRY_CALL = token("EXX_TRY_CALL")
     val TRY_BLOCK = token("EXX_TRY_BLOCK")
+    val TRY_BODY = token("EXX_TRY_BODY")
+    val ELSE_CLAUSE = token("EXX_ELSE_CLAUSE")
+    val IF_STATEMENT = token("EXX_IF_STATEMENT")
+    val LOOP_STATEMENT = token("EXX_LOOP_STATEMENT")
 }
 
 class ExxParserDefinition : ParserDefinition {

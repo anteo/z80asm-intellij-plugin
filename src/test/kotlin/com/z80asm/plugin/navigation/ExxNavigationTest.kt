@@ -709,6 +709,65 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertNull(error("(CF, A) = clear()", "clear"))
     }
 
+    fun testTryElseHandlersUseTheEnclosingContract() {
+        myFixture.addFileToProject("calls.abi", "extern (CF, A) clear()")
+        val file = myFixture.addFileToProject("checked_calls.exx", """
+            use "calls.abi"
+            run() {
+                try(CF, A) clear() else return u16(A)
+                A = try(CF) clear() else { return u16(A) }
+                try(CF, DE) {
+                    try(CF, A) {
+                        if (Z) A = clear() // within inner try
+                    } else {
+                        A = clear() // block handler
+                    }
+                    try(CF, A) clear() else A = clear() // call handler
+                    A = try(CF) clear() else A = clear() // capture handler
+                } else {}
+                return 0
+            }
+        """.trimIndent())
+
+        assertNull(PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java))
+        val single = target(file, "else return u16(A)").node.treeParent
+        val captured = target(file, "else { return u16(A)").node.treeParent
+        assertEquals(ExxTokens.ELSE_CLAUSE, single.elementType)
+        assertEquals(ExxTokens.TRY_CALL, single.treeParent.elementType)
+        assertEquals(ExxTokens.ELSE_CLAUSE, captured.elementType)
+        assertEquals(ExxTokens.ASSIGNMENT, captured.treeParent.treeParent.elementType)
+        val handler = target(file, "} else {}", "else").node.treeParent
+        assertEquals(ExxTokens.TRY_BLOCK, handler.treeParent.elementType)
+
+        fun error(text: String) = Z80SymbolResolver.exxCallArgumentError(file, offset(file, text, "clear"))
+        assertNull(error("clear() // within inner try"))
+        for (comment in listOf("block handler", "call handler", "capture handler")) {
+            assertEquals("clear returns (CF, A); capture the declared locations", error("clear() // $comment"))
+        }
+    }
+
+    fun testElseBindsToTheNearestTryOrIf() {
+        val file = myFixture.addFileToProject("nested_handlers.exx", """
+            run() {
+                if (Z)
+                    try(CF) clear()
+                    else if (CF) clear()
+                    else clear() // inner if
+                else clear() // outer if
+            }
+        """.trimIndent())
+
+        assertNull(PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java))
+        val tryHandler = target(file, "else if (CF)", "else").node.treeParent
+        val innerIf = target(file, "else clear() // inner if", "else").node.treeParent.treeParent
+        val outerIf = target(file, "else clear() // outer if", "else").node.treeParent.treeParent
+        assertEquals(ExxTokens.TRY_CALL, tryHandler.treeParent.elementType)
+        assertEquals(ExxTokens.IF_STATEMENT, innerIf.elementType)
+        assertEquals(ExxTokens.IF_STATEMENT, outerIf.elementType)
+        assertSame(tryHandler, innerIf.treeParent)
+        assertSame(outerIf, tryHandler.treeParent.treeParent)
+    }
+
     fun testTryRequiresCarryAsTheFirstResult() {
         val file = myFixture.addFileToProject("try_missing_carry.exx", "run() { try(A, CF) clear() }")
         assertEquals("Try requires CF as its first contract result",
