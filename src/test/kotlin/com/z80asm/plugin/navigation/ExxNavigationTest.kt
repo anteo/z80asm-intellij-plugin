@@ -277,6 +277,66 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertEquals(listOf(target(file, "mode_byte → B")), targets(file, "u16(mode_byte)", "mode_byte"))
     }
 
+    fun testArithmeticFlagResultsPreserveTupleAndResolveNamedFlags() {
+        val file = myFixture.addFileToProject("flags.exx", """
+            A delta(value → A, choose → Z) clobbers(F) {
+                (A, CF) = A - 7
+                if (CF) return 0
+                if (choose) {
+                    (A, borrow → CF, zero → Z) = value - 7
+                    if (borrow) goto unsupported
+                    if (zero) return 1
+                    unsupported: return 0
+                }
+                A -= 7
+                if (CF) return 0
+                (A, borrow → CF) = A - 1; if (borrow) return 2
+            }
+        """.trimIndent())
+
+        val borrow = target(file, "borrow → CF, zero")
+        val zero = target(file, "zero → Z)")
+        val laterBorrow = target(file, "borrow → CF) = A - 1")
+        val arrow = target(file, "borrow → CF, zero", "→")
+        val flag = target(file, "borrow → CF, zero", "CF")
+        val tuple = borrow.node.treeParent.treeParent
+        assertEquals(ExxTokens.FLAG_RESULT_BINDING, borrow.node.treeParent.elementType)
+        assertEquals(ExxTokens.GROUPED_EXPRESSION, tuple.elementType)
+        assertEquals(ExxTokens.ASSIGNMENT, tuple.treeParent.elementType)
+        assertEquals(ExxTokens.ASSIGNMENT, target(file, "(A, CF) = A - 7", "=").node.treeParent.elementType)
+        assertEquals(ExxTokens.ARROW, arrow.node.elementType)
+        assertEquals(ExxTokens.FLAG, flag.node.elementType)
+        assertEquals(Z80SymbolType.FLAG_ALIAS, (borrow as Z80SymbolPsi).declaration()?.type)
+        assertEquals(listOf(borrow), targets(file, "if (borrow) goto", "borrow"))
+        assertEquals(listOf(zero), targets(file, "if (zero) return 1", "zero"))
+        assertEquals(listOf(laterBorrow), targets(file, "if (borrow) return 2", "borrow"))
+        assertEquals(listOf(target(file, "value → A")), targets(file, "= value - 7", "value"))
+        assertEquals(listOf(target(file, "if (borrow) goto", "borrow")),
+            ReferencesSearch.search(borrow, LocalSearchScope(file)).findAll().map { it.element })
+    }
+
+    fun testNamedArithmeticFlagIsInvisibleInItsAssignmentAndOutsideItsBlock() {
+        val file = myFixture.addFileToProject("flag_scopes.exx", """
+            A delta() clobbers(F) {
+                if (CF) {
+                    (A, borrow → CF) = A - borrow
+                    if (borrow) return 1
+                }
+                if (borrow) return 2
+                if (Z) (A, temporary → CF) = A - 1
+                if (temporary) return 3
+            }
+        """.trimIndent())
+
+        val borrow = target(file, "borrow → CF")
+        assertNull(targets(file, "A - borrow", "borrow"))
+        assertEquals(listOf(borrow), targets(file, "if (borrow) return 1", "borrow"))
+        assertNull(targets(file, "if (borrow) return 2", "borrow"))
+        assertEquals(Z80SymbolType.FLAG_ALIAS,
+            (target(file, "temporary → CF") as Z80SymbolPsi).declaration()?.type)
+        assertNull(targets(file, "if (temporary)", "temporary"))
+    }
+
     fun testRelocatedAliasesKeepTheirDeclarationAndUpdateOnlyTheCurrentBlock() {
         val file = myFixture.addFileToProject("relocation.exx", """
             example(writing → C, count → B) {

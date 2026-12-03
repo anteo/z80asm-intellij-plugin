@@ -12,6 +12,7 @@ enum class Z80SymbolType {
     STRUCT,
     PROCEDURE_TYPE,
     PARAMETER,
+    FLAG_ALIAS,
     FILE
 }
 

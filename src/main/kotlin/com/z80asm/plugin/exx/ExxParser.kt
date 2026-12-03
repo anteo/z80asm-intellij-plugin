@@ -111,7 +111,7 @@ internal class ExxParser : PsiParser {
         private fun atom(depth: Int): Boolean {
             if (token == "(") {
                 val atom = builder.mark()
-                delimited(")", depth)
+                delimited(")", depth, tupleItems = true)
                 atom.done(ExxTokens.GROUPED_EXPRESSION)
             } else if (ATOMS.contains(builder.tokenType) || token == "true" || token == "false") {
                 builder.advanceLexer()
@@ -119,12 +119,27 @@ internal class ExxParser : PsiParser {
             return true
         }
 
-        private fun delimited(close: String, depth: Int) {
+        private fun delimited(close: String, depth: Int, tupleItems: Boolean = false) {
             builder.advanceLexer()
-            while (token != close && parse(grouped = true, depth = depth + 1)) {
+            while (token != close) {
+                if (!(tupleItems && flagResultBinding()) && !parse(grouped = true, depth = depth + 1)) break
                 if (!take(",")) break
             }
             take(close)
+        }
+
+        private fun flagResultBinding(): Boolean {
+            if (!ALIAS_NAMES.contains(builder.tokenType) ||
+                builder.lookAhead(1) != ExxTokens.ARROW || builder.lookAhead(2) != ExxTokens.FLAG) return false
+            val binding = builder.mark()
+            builder.advanceLexer()
+            if (!take("→")) {
+                binding.rollbackTo()
+                return false
+            }
+            builder.advanceLexer()
+            binding.done(ExxTokens.FLAG_RESULT_BINDING)
+            return true
         }
 
         private fun take(text: String): Boolean {
@@ -149,6 +164,7 @@ internal class ExxParser : PsiParser {
 
     private companion object {
         const val MAX_DEPTH = 128
+        val ALIAS_NAMES = TokenSet.create(ExxTokens.NAME, ExxTokens.CONTEXTUAL_KEYWORD)
         val NAMES = TokenSet.create(ExxTokens.NAME, ExxTokens.CONTEXTUAL_KEYWORD, ExxTokens.REGISTER,
             ExxTokens.FLAG, ExxTokens.TYPE)
         val ATOMS = TokenSet.orSet(NAMES, TokenSet.create(ExxTokens.NUMBER, ExxTokens.STRING))

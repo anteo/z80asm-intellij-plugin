@@ -183,6 +183,13 @@ internal class ExxSymbols(source: CharSequence) {
                         continue
                     }
                 }
+                if (scope.literalType == null && token.text == "(") {
+                    val right = addFlagResultBindings(index, scope, source.length)
+                    if (right != null) {
+                        index = right
+                        continue
+                    }
+                }
                 when (token.text) {
                     "{" -> scopes.add(Scope(token.offset, source.length, scopes.size + 1, literalType(index)))
                     "}" -> scopes.removeLast().end = token.offset
@@ -529,12 +536,42 @@ internal class ExxSymbols(source: CharSequence) {
         }
     }
 
-    private fun addBinding(alias: Token, scope: Scope, layout: String?, register: String) {
+    private fun addFlagResultBindings(open: Int, scope: Scope, sourceEnd: Int): Int? {
+        val implicitBody = isUnbracedControlBody(open)
+        if (!isStatementStart(open) && !implicitBody && !isAfterLabel(open)) return null
+        val close = matchingParen(open) ?: return null
+        if (tokens.getOrNull(close + 1)?.let { it.text == "=" && !it.newLine } != true) return null
+        if ((open + 1 until close).none { tokens[it].text == "→" }) return null
+        val items = callArguments(open, allowTrailingComma = true) ?: return null
+        val right = close + 2
+        if (tokens.getOrNull(right)?.let { it.newLine || it.text in setOf("}", ";") } != false) return right
+        val visibleFrom = tokens.getOrNull(entryEnd(right))?.offset ?: sourceEnd
+        val bindingScope = if (implicitBody) Scope(tokens[open].offset, visibleFrom, scope.depth + 1) else scope
+        val names = mutableSetOf<String>()
+        for (item in items.drop(1)) {
+            if (item.last != item.first + 2 || tokens[item.first + 1].text != "→") continue
+            val alias = tokens[item.first]
+            val flag = tokens[item.last]
+            if (!alias.isName() || flag.type != ExxTokens.FLAG) continue
+            if (!names.add(alias.text)) {
+                bindingErrors[alias.offset] = "Flag result alias '${alias.text}' is already declared in this tuple"
+                continue
+            }
+            addBinding(alias, bindingScope, null, flag.text, Z80SymbolType.FLAG_ALIAS, visibleFrom)
+        }
+        return right
+    }
+
+    private fun addBinding(
+        alias: Token, scope: Scope, layout: String?, register: String,
+        type: Z80SymbolType = Z80SymbolType.PARAMETER, visibleFrom: Int = alias.offset
+    ) {
         if (visibleLocal(alias.text, alias.offset, false) != null) {
-            bindingErrors[alias.offset] = "Register alias '${alias.text}' is already visible in this block"
+            val kind = if (type == Z80SymbolType.FLAG_ALIAS) "Flag result alias" else "Register alias"
+            bindingErrors[alias.offset] = "$kind '${alias.text}' is already visible in this block"
             return
         }
-        locals.add(Local(declare(alias, Z80SymbolType.PARAMETER), scope, layout, register))
+        locals.add(Local(declare(alias, type), scope, layout, register, visibleFrom))
     }
 
     private fun addRelocation(operator: Int, scope: Scope) {
@@ -546,17 +583,19 @@ internal class ExxSymbols(source: CharSequence) {
 
         val start = operator - 1
         val implicitBody = isUnbracedControlBody(start)
-        val afterLabel = tokens.getOrNull(start - 1)?.text == ":" &&
-            tokens.getOrNull(start - 2)?.let { declarations[it.offset]?.type } == Z80SymbolType.LABEL
-        if (!isStatementStart(start) && !implicitBody && !afterLabel) return
+        if (!isStatementStart(start) && !implicitBody && !isAfterLabel(start)) return
 
         relocationOperands.add(alias.offset)
         // A braceless branch ends with this statement. Its binding cannot affect the enclosing block.
         if (implicitBody) return
         val original = visibleLocal(alias.text, alias.offset, false) ?: return
-        if (original.register == null || original.register == destination.text) return
+        if (original.register == null || original.register == destination.text ||
+            original.symbol.type == Z80SymbolType.FLAG_ALIAS) return
         locals.add(original.copy(scope = scope, register = destination.text, visibleFrom = alias.offset + alias.text.length))
     }
+
+    private fun isAfterLabel(start: Int): Boolean = tokens.getOrNull(start - 1)?.text == ":" &&
+        tokens.getOrNull(start - 2)?.let { declarations[it.offset]?.type } == Z80SymbolType.LABEL
 
     private fun isUnbracedControlBody(start: Int): Boolean {
         val previous = tokens.getOrNull(start - 1)?.text
