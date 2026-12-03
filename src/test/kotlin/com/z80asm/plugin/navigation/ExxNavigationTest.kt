@@ -652,6 +652,69 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertNull(targets(source, "snapshot[0]", "snapshot"))
     }
 
+    fun testTryChecksGuaranteedOutputsAndAllowsOnlyCarryToBeOmitted() {
+        val abi = myFixture.addFileToProject("calls.abi", """
+            extern (A, CF, DE) write(limit → DE = 0)
+            extern (CF, A) clear()
+            extern (CF, A?) maybe_value()
+            extern (CF?, A) maybe_carry()
+            type (CF, A) CALLBACK()
+        """.trimIndent())
+        val file = myFixture.addFileToProject("try.exx", """
+            use "calls.abi"
+            run(limit → DE, callback: CALLBACK → HL) {
+                try(CF, A) write()
+                (A, DE) = try(CF, A) write(limit)
+                (A, CF, DE) = try(CF) write(limit)
+                A = try(CF) callback()
+                try(CF, A) maybe_value()
+                try(CF, A) maybe_carry()
+                A = try(CF, A) write() // missing DE
+                try(CF, DE) {
+                    A = clear() // outer contract
+                    try(CF) {
+                        A = clear() // inner contract
+                        A = maybe_carry()
+                    }
+                    A = clear() // after inner block
+                    (CF, A) = clear()
+                }
+            }
+        """.trimIndent())
+
+        assertNull(PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java))
+        val keyword = target(file, "try(CF, A) write()", "try")
+        assertEquals(ExxTokens.KEYWORD, keyword.node.elementType)
+        assertEquals(ExxTokens.TRY_CONTRACT, keyword.node.treeParent.elementType)
+        assertEquals(ExxTokens.TRY_CALL, keyword.node.treeParent.treeParent.elementType)
+        assertEquals(listOf(target(abi, "write(limit")), targets(file, "try(CF, A) write()", "write"))
+        assertEquals(listOf(target(file, "limit → DE")), targets(file, "write(limit)", "limit"))
+        assertEquals(listOf(target(file, "callback: CALLBACK")), targets(file, "try(CF) callback()", "callback"))
+
+        fun error(text: String, name: String) = Z80SymbolResolver.exxCallArgumentError(file, offset(file, text, name))
+        assertNull(error("try(CF, A) write()", "write"))
+        assertNull(error("(A, DE) = try(CF, A) write(limit)", "write"))
+        assertNull(error("(A, CF, DE) = try(CF) write(limit)", "write"))
+        assertNull(error("A = try(CF) callback()", "callback"))
+        assertEquals("maybe_value does not guarantee try results: A", error("try(CF, A) maybe_value()", "maybe_value"))
+        assertEquals("maybe_carry does not guarantee try results: CF", error("try(CF, A) maybe_carry()", "maybe_carry"))
+        assertEquals("write returns (A, CF, DE); capture the declared locations",
+            error("write() // missing DE", "write"))
+        for (snippet in listOf("clear() // outer contract", "clear() // after inner block")) {
+            assertEquals("clear returns (CF, A); capture the declared locations", error(snippet, "clear"))
+        }
+        assertEquals("maybe_carry returns (CF, A); capture the declared locations",
+            error("A = maybe_carry()", "maybe_carry"))
+        assertNull(error("clear() // inner contract", "clear"))
+        assertNull(error("(CF, A) = clear()", "clear"))
+    }
+
+    fun testTryRequiresCarryAsTheFirstResult() {
+        val file = myFixture.addFileToProject("try_missing_carry.exx", "run() { try(A, CF) clear() }")
+        assertEquals("Try requires CF as its first contract result",
+            PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java)?.errorDescription)
+    }
+
     fun testClobbersAnyIsContextualToProcedureContracts() {
         val abi = myFixture.addFileToProject("effects.abi", """
             extern BC read() clobbers(any)

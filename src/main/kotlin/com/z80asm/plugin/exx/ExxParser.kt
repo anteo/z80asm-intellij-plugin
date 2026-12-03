@@ -33,7 +33,7 @@ internal class ExxParser : PsiParser {
                         continue
                     }
                 }
-                if (depth < MAX_DEPTH && parseUnroll(depth)) continue
+                if (depth < MAX_DEPTH && (parseUnroll(depth) || parseTry(depth, allowBlock = true))) continue
                 if (depth == 0 && braces == 0 && parseGuard()) continue
                 if (!parseViaClause() && !parseBitRange() && !parse()) builder.advanceLexer()
             }
@@ -89,6 +89,36 @@ internal class ExxParser : PsiParser {
             return true
         }
 
+        private fun parseTry(depth: Int, allowBlock: Boolean): Boolean {
+            if (token != "try" || depth >= MAX_DEPTH) return false
+            val statement = builder.mark()
+            val contract = builder.mark()
+            builder.advanceLexer()
+            if (take("(")) {
+                if (token != "CF") builder.error("Try requires CF as its first contract result")
+                while (NAMES.contains(builder.tokenType)) {
+                    if (builder.tokenType != ExxTokens.FLAG && builder.tokenType != ExxTokens.REGISTER) {
+                        builder.error("Expected a result register or flag")
+                    }
+                    builder.advanceLexer()
+                    if (!take(",")) break
+                    if (token == ")") builder.error("Expected a result after ','")
+                }
+                if (!take(")")) builder.error("Expected ')' after the try contract")
+            } else {
+                builder.error("Expected a try contract")
+            }
+            contract.done(ExxTokens.TRY_CONTRACT)
+            if (allowBlock && take("{")) {
+                parseItems(depth + 1)
+                statement.done(ExxTokens.TRY_BLOCK)
+            } else {
+                if (!parse(minimum = 1, depth = depth + 1)) builder.error("Expected a procedure call after try")
+                statement.done(ExxTokens.TRY_CALL)
+            }
+            return true
+        }
+
         private fun parseViaClause(): Boolean {
             if (builder.tokenType != ExxTokens.KEYWORD || token != "via") return false
             val clause = builder.mark()
@@ -127,7 +157,7 @@ internal class ExxParser : PsiParser {
                 if (precedence < minimum) break
                 builder.advanceLexer()
                 val right = (!assignment || grouped || !lineBreak()) &&
-                    parse(precedence + 1, grouped, depth + 1)
+                    ((op == "=" && parseTry(depth + 1, allowBlock = false)) || parse(precedence + 1, grouped, depth + 1))
                 left.done(if (assignment) ExxTokens.ASSIGNMENT else ExxTokens.BINARY_EXPRESSION)
                 if (!right) return true
                 left = left.precede()

@@ -67,6 +67,9 @@ internal object ExxTokens {
     val BIT_RANGE = token("EXX_BIT_RANGE")
     val UNROLL_STATEMENT = token("EXX_UNROLL_STATEMENT")
     val GUARD_DECLARATION = token("EXX_GUARD_DECLARATION")
+    val TRY_CONTRACT = token("EXX_TRY_CONTRACT")
+    val TRY_CALL = token("EXX_TRY_CALL")
+    val TRY_BLOCK = token("EXX_TRY_BLOCK")
 }
 
 class ExxParserDefinition : ParserDefinition {

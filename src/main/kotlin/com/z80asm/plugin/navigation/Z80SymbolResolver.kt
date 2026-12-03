@@ -31,6 +31,7 @@ import com.z80asm.plugin.Z80Language
 import com.z80asm.plugin.exx.ExxFileType
 import com.z80asm.plugin.exx.ExxLanguage
 import com.z80asm.plugin.exx.ExxSymbols
+import com.z80asm.plugin.exx.ExxTryUse
 import com.z80asm.plugin.settings.Z80ProjectSettings
 import java.io.File
 import java.util.regex.Pattern
@@ -107,7 +108,8 @@ object Z80SymbolResolver {
 
     internal fun exxCallArgumentError(file: PsiFile, offset: Int): String? =
         CachedValuesManager.getManager(file.project).getCachedValue(file, EXX_CALL_ARGUMENT_ERRORS_KEY, {
-            val calls = exxSymbols(file).calls()
+            val source = exxSymbols(file)
+            val calls = source.calls()
             val visible = exxVisibleFiles(file).map(::exxSymbols)
             val errors = buildMap {
                 for (call in calls) {
@@ -116,14 +118,26 @@ object Z80SymbolResolver {
                         visible.flatMap { it.signatures(call.name) }
                     } else {
                         val type = call.target.layout.takeIf { call.target.register != null } ?: continue
-                        visible.flatMap { owner -> owner.procedureTypes(type).map { it.parameters } }
+                        visible.flatMap { owner -> owner.procedureTypes(type).map { it.signature } }
                     }
-                    val signatures = declarations.groupBy { parameters -> parameters.map { it.location } }.values.map { group ->
-                        group.first().mapIndexed { index, parameter ->
-                            parameter.copy(hasDefault = group.any { it[index].hasDefault })
+                    if (declarations.isEmpty()) continue
+                    val tryUse = ExxTryUse.at(file, source, call.offset)
+                    val signatures = declarations.groupBy { signature ->
+                        signature.parameters.map { it.location } to
+                            (signature.outputs to signature.guaranteedOutputs).takeIf { tryUse != null }
+                    }.values.map { group ->
+                        val first = group.first()
+                        first.copy(parameters = first.parameters.mapIndexed { index, parameter ->
+                            parameter.copy(hasDefault = group.any { it.parameters[index].hasDefault })
+                        })
+                    }
+                    val checks = signatures.map { signature ->
+                        val check = checkExxArguments(call, signature.parameters)
+                        val resultError = tryUse?.error(call.name, signature)
+                        if (resultError == null || call.offset in check.errors) check else {
+                            check.copy(errors = check.errors + (call.offset to resultError))
                         }
                     }
-                    val checks = signatures.map { checkExxArguments(call, it) }
                     val check = checks.singleOrNull() ?: checks.filter { it.aligned }.singleOrNull() ?: continue
                     putAll(check.errors)
                 }
