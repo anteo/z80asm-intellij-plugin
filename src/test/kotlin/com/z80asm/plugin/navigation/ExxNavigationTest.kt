@@ -479,7 +479,7 @@ class ExxNavigationTest : BasePlatformTestCase() {
 
         assertEquals(listOf(target(file, "SAMPLE_BYTES = 4")), targets(file, "SAMPLE_BYTES + 1"))
         val block = target(file, "stack(\n", "stack")
-        assertTrue(Z80SymbolResolver.isExxStackBlockKeyword(file, block.textOffset))
+        assertTrue(Z80SymbolResolver.isExxBlockKeyword(file, block.textOffset))
         assertNull(block.reference)
         assertNull(targetsAt(file, block.textOffset))
         assertEquals(listOf(target(file, "stack(encoded")), targets(file, "stack(A)"))
@@ -558,6 +558,64 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertEquals("Assignment to D requires an adjacent assignment to E for DE", error("D = 9", "D"))
         assertEquals("write_pair expects 2 arguments", error("write_pair(D)", "write_pair"))
         assertEquals("Argument expects D, got DE", error("nonadjacent(DE, A)", "DE"))
+    }
+
+    fun testKeepResolvesImportedGuardsAndKeepsHookAliasesSeparate() {
+        val abi = myFixture.addFileToProject("map.abi", """
+            extern (D, E) read_window(window → A)
+            extern write_window(window → B, entry → DE)
+            guard bs_window(const window) {
+                save {
+                    saved → DE
+                    (D, E) = read_window(A = window)
+                    push(saved)
+                }
+                restore {
+                    saved → DE
+                    pop(saved)
+                    keep(AF) { write_window(B = window, DE) }
+                }
+            }
+        """.trimIndent())
+        myFixture.addFileToProject("display.abi", "use \"map.abi\"")
+        val source = myFixture.addFileToProject("display.exx", """
+            use "display.abi"
+            const SCREEN_WINDOW = 3
+            save() {}
+            restore() {}
+            demo(window → A, pair → HL) {
+                keep(AF, pair, bs_window(1), (bs_window(SCREEN_WINDOW))) { save(); restore() }
+                bs_window(8)
+            }
+        """.trimIndent())
+
+        val guard = target(abi, "guard bs_window", "bs_window")
+        assertEquals(ExxTokens.GUARD_DECLARATION, guard.node.treeParent.elementType)
+        assertNull(PsiTreeUtil.findChildOfType(abi, PsiErrorElement::class.java))
+        val calls = listOf("bs_window(1)", "bs_window(SCREEN_WINDOW)")
+        for (call in calls) assertEquals(listOf(guard), targets(source, call, "bs_window"))
+        assertNull(targets(source, "bs_window(8)", "bs_window"))
+        assertEquals(calls.map { offset(source, it, "bs_window") }.toSet(),
+            ReferencesSearch.search(guard, LocalSearchScope(source)).findAll().map { it.element.textOffset }.toSet())
+        assertEquals(listOf(target(source, "SCREEN_WINDOW = 3")), targets(source, "bs_window(SCREEN_WINDOW)", "SCREEN_WINDOW"))
+        assertEquals(listOf(target(source, "pair → HL")), targets(source, "AF, pair", "pair"))
+
+        val parameter = target(abi, "const window", "window")
+        for (argument in listOf("A = window", "B = window")) {
+            assertEquals(listOf(parameter), targets(abi, argument, "window"))
+        }
+        val saveAlias = target(abi, "saved → DE")
+        val restoreAlias = abi.findElementAt(abi.text.lastIndexOf("saved → DE"))!!
+        assertEquals(listOf(saveAlias), targets(abi, "push(saved)", "saved"))
+        assertEquals(listOf(restoreAlias), targets(abi, "pop(saved)", "saved"))
+        assertNull(Z80SymbolResolver.exxBindingError(abi, restoreAlias.textOffset))
+
+        for (keyword in listOf("guard", "save", "restore")) {
+            assertTrue(Z80SymbolResolver.isExxBlockKeyword(abi, offset(abi, keyword, keyword)))
+        }
+        for (name in listOf("save", "restore")) {
+            assertFalse(Z80SymbolResolver.isExxBlockKeyword(source, offset(source, "$name() {}", name)))
+        }
     }
 
     fun testRegisterDefaultsAreInheritedAndAppliedAfterPairGrouping() {

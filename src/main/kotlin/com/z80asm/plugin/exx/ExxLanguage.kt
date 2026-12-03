@@ -66,6 +66,7 @@ internal object ExxTokens {
     val VIA_CLAUSE = token("EXX_VIA_CLAUSE")
     val BIT_RANGE = token("EXX_BIT_RANGE")
     val UNROLL_STATEMENT = token("EXX_UNROLL_STATEMENT")
+    val GUARD_DECLARATION = token("EXX_GUARD_DECLARATION")
 }
 
 class ExxParserDefinition : ParserDefinition {

@@ -90,7 +90,7 @@ object Z80SymbolResolver {
         return source.isTypeReference(offset) || source.declarationAt(offset)?.type == Z80SymbolType.PROCEDURE_TYPE
     }
 
-    internal fun isExxStackBlockKeyword(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isStackBlockKeyword(offset)
+    internal fun isExxBlockKeyword(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isBlockKeyword(offset)
 
     internal fun exxViaError(file: PsiFile, offset: Int): String? = exxSymbols(file).viaError(offset)
 
@@ -234,7 +234,7 @@ object Z80SymbolResolver {
         val targetFile = target.containingFile ?: return false
         if (source == target || file.language != ExxLanguage || !isExxExternal(targetFile, target.textOffset)) return false
         val symbols = exxSymbols(file)
-        if (symbols.viaReference(source.textOffset) != null) return false
+        if (symbols.viaReference(source.textOffset) != null || symbols.guardCall(source.textOffset) != null) return false
         if (symbols.isTypeReference(source.textOffset) || symbols.localDefinitions(name, source.textOffset).isNotEmpty()) return false
         val lookup = symbols.referenceName(name, source.textOffset) ?: return false
         return exxSymbols(targetFile).declarationAt(target.textOffset)?.name == lookup && targetFile in exxVisibleFiles(file)
@@ -301,7 +301,12 @@ object Z80SymbolResolver {
         val source = exxSymbols(file)
         val lookup = if (offset == null) name else {
             source.viaReference(offset)?.let { return findViaDefinitions(project, it) }
-            if (source.isStackBlockKeyword(offset)) return emptyList()
+            source.guardCall(offset)?.let { guard ->
+                return exxVisibleFiles(file).flatMap { owner ->
+                    exxSymbols(owner).guardDefinitions(guard).map { toDefinition(owner, it, guard) }
+                }
+            }
+            if (source.isBlockKeyword(offset)) return emptyList()
             source.localDefinitions(name, offset).takeIf { it.isNotEmpty() }?.let { locals ->
                 return locals.map { toDefinition(file, it, it.name) }
             }

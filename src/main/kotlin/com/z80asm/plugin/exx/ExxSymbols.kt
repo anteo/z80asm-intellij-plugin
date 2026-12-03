@@ -27,13 +27,16 @@ internal class ExxSymbols(source: CharSequence) {
     data class ViaReference(val name: String, val macro: Boolean = false)
 
     private data class Token(val text: String, val type: IElementType, val offset: Int, val newLine: Boolean)
-    private data class Scope(val start: Int, var end: Int, val depth: Int, val literalType: String? = null)
+    private data class Scope(
+        val start: Int, var end: Int, val depth: Int, val literalType: String? = null, val guardBody: Boolean = false
+    )
     private data class Local(
         val symbol: Z80SourceSymbol, val scope: Scope, val layout: String? = null, val register: String? = null,
         val visibleFrom: Int = symbol.offset
     )
     private data class Name(val text: String, val start: Int, val end: Int)
     private data class StackBlock(val body: Int, val alias: Token, val register: Token)
+    private data class Guard(val name: Token, val body: Int, val parameters: List<Token>)
     private data class Assembly(val range: TextRange, val source: Z80SourceSymbols, val symbols: Z80ResolvedSymbols)
 
     private val tokens = tokenize(source)
@@ -60,6 +63,9 @@ internal class ExxSymbols(source: CharSequence) {
     private val viaClauses = mutableMapOf<Int, ViaClause>()
     private val viaReferences = mutableMapOf<Int, ViaReference>()
     private val viaKeywords = mutableSetOf<Int>()
+    private val guards = mutableListOf<Z80SourceSymbol>()
+    private val guardKeywords = mutableSetOf<Int>()
+    private val guardCalls = mutableMapOf<Int, String>()
 
     init {
         val scopes = mutableListOf<Scope>()
@@ -85,6 +91,20 @@ internal class ExxSymbols(source: CharSequence) {
                 continue
             }
             if (scopes.isEmpty()) {
+                if (token.text == "guard") {
+                    val guard = readGuard(index)
+                    if (guard != null) {
+                        guardKeywords.add(token.offset)
+                        guards.add(declare(guard.name, Z80SymbolType.GUARD))
+                        val scope = Scope(tokens[guard.body].offset, source.length, 1, guardBody = true)
+                        scopes.add(scope)
+                        for (parameter in guard.parameters) locals.add(Local(declare(parameter, Z80SymbolType.PARAMETER), scope))
+                        procedure = ""
+                        parameterLayouts = emptyMap()
+                        index = guard.body + 1
+                        continue
+                    }
+                }
                 val typeDeclaration = token.text == "type"
                 val external = token.text == "extern"
                 val signatureOnly = typeDeclaration || external
@@ -176,6 +196,13 @@ internal class ExxSymbols(source: CharSequence) {
                 }
             } else {
                 val scope = scopes.last()
+                if (scope.guardBody && (token.text == "save" || token.text == "restore") &&
+                    tokens.getOrNull(index + 1)?.text == "{") {
+                    guardKeywords.add(token.offset)
+                }
+                if (scope.literalType == null && token.type == ExxTokens.KEYWORD && token.text == "keep") {
+                    readGuardCalls(index + 1)
+                }
                 if (scope.literalType == null && token.text == "stack") {
                     val stack = readStackBlock(index)
                     if (stack != null) {
@@ -252,7 +279,9 @@ internal class ExxSymbols(source: CharSequence) {
 
     fun isOptionalResultMarker(offset: Int): Boolean = offset in optionalResultMarkers
     fun isTypeReference(offset: Int): Boolean = offset in typeReferences
-    fun isStackBlockKeyword(offset: Int): Boolean = offset in stackBlockKeywords
+    fun isBlockKeyword(offset: Int): Boolean = offset in stackBlockKeywords || offset in guardKeywords
+    fun guardDefinitions(name: String): List<Z80SourceSymbol> = guards.filter { it.name == name }
+    fun guardCall(offset: Int): String? = guardCalls[offset]
     fun bindingError(offset: Int): String? = bindingErrors[offset]
     fun typedRegister(offset: Int): TypedRegister? = typedRegisters[offset]
     fun procedureTypes(name: String): List<ProcedureType> = procedureTypes[name].orEmpty()
@@ -269,7 +298,7 @@ internal class ExxSymbols(source: CharSequence) {
             ProgressManager.checkCanceled()
             val callee = tokens[index]
             if (!callee.isName() || tokens.getOrNull(index + 1)?.text != "(" ||
-                callee.offset in declarations || isStackBlockKeyword(callee.offset) ||
+                callee.offset in declarations || isBlockKeyword(callee.offset) || callee.offset in guardCalls ||
                 tokens.getOrNull(index - 1)?.text in setOf(".", "->") ||
                 !isInsideProcedure(callee.offset)) continue
             val arguments = callArguments(index + 1, allowTrailingComma = true) ?: continue
@@ -545,6 +574,31 @@ internal class ExxSymbols(source: CharSequence) {
         return StackBlock(body, alias, register)
     }
 
+    private fun readGuard(index: Int): Guard? {
+        val name = tokens.getOrNull(index + 1)?.takeIf { it.isName() && !it.newLine } ?: return null
+        val open = index + 2
+        if (tokens.getOrNull(open)?.text != "(") return null
+        val close = matchingParen(open) ?: return null
+        val body = close + 1
+        if (tokens.getOrNull(body)?.text != "{") return null
+        val parameters = callArguments(open, allowTrailingComma = true).orEmpty().mapNotNull { range ->
+            tokens[range.last].takeIf { range.last == range.first + 1 && tokens[range.first].text == "const" && it.isName() }
+        }
+        return Guard(name, body, parameters)
+    }
+
+    private fun readGuardCalls(open: Int) {
+        if (tokens.getOrNull(open)?.text != "(") return
+        val close = matchingParen(open) ?: return
+        if (tokens.getOrNull(close + 1)?.text != "{") return
+        for (range in callArguments(open, allowTrailingComma = true).orEmpty()) {
+            val item = unwrapParentheses(range)
+            val name = qualifiedAt(item.first) ?: continue
+            if (name.end > item.last || tokens[name.end].text != "(" || matchingParen(name.end) != item.last) continue
+            for (segment in name.start until name.end step 2) guardCalls[tokens[segment].offset] = name.text
+        }
+    }
+
     private fun addBindings(index: Int, scope: Scope, parameterLayouts: Map<String, String>) {
         val last = if (tokens[index].text == "(") matchingParen(index) ?: return else index
         if (tokens.getOrNull(last + 1)?.text != "→") return
@@ -675,14 +729,21 @@ internal class ExxSymbols(source: CharSequence) {
         return null
     }
 
-    private fun callArgument(range: IntRange): CallArgument {
-        val unknown = CallArgument(tokens[range.first].offset)
+    private fun unwrapParentheses(range: IntRange): IntRange {
         var start = range.first
         var end = range.last
         while (start < end && tokens[start].text == "(" && matchingParen(start) == end) {
             start++
             end--
         }
+        return start..end
+    }
+
+    private fun callArgument(range: IntRange): CallArgument {
+        val unknown = CallArgument(tokens[range.first].offset)
+        val item = unwrapParentheses(range)
+        var start = item.first
+        val end = item.last
         val prefixUpdate = tokens[start].type == ExxTokens.UPDATE_OPERATOR
         if (prefixUpdate) start++
         if (start > end) return unknown

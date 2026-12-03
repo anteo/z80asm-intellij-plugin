@@ -24,20 +24,53 @@ internal class ExxParser : PsiParser {
             var braces = if (depth == 0) 0 else 1
             while (!builder.eof()) {
                 ProgressManager.checkCanceled()
-                if (depth != 0) {
-                    when (token) {
-                        "{" -> braces++
-                        "}" -> {
-                            builder.advanceLexer()
-                            if (--braces == 0) return
-                            continue
-                        }
+                when (token) {
+                    "{" -> braces++
+                    "}" -> {
+                        builder.advanceLexer()
+                        if (braces > 0) braces--
+                        if (depth != 0 && braces == 0) return
+                        continue
                     }
                 }
                 if (depth < MAX_DEPTH && parseUnroll(depth)) continue
+                if (depth == 0 && braces == 0 && parseGuard()) continue
                 if (!parseViaClause() && !parseBitRange() && !parse()) builder.advanceLexer()
             }
-            if (depth != 0) builder.error("Expected '}' to close the unroll block")
+            if (depth != 0) builder.error("Expected '}' to close the block")
+        }
+
+        private fun parseGuard(): Boolean {
+            if (token != "guard" || !ALIAS_NAMES.contains(builder.lookAhead(1))) return false
+            val guard = builder.mark()
+            builder.advanceLexer()
+            if (lineBreak()) {
+                guard.rollbackTo()
+                return false
+            }
+            builder.advanceLexer()
+            if (token != "(") {
+                guard.rollbackTo()
+                return false
+            }
+            delimited(")") {
+                if (!take("const") || !ALIAS_NAMES.contains(builder.tokenType)) return@delimited false
+                builder.advanceLexer()
+                true
+            }
+            if (take("{")) {
+                for (section in listOf("save", "restore")) {
+                    while (token == ";") builder.advanceLexer()
+                    if (take(section) && take("{")) parseItems(1)
+                    else builder.error("Expected '$section' block")
+                }
+                while (token == ";") builder.advanceLexer()
+                if (!take("}")) builder.error("Expected '}' after guard sections")
+            } else {
+                builder.error("Expected a guard body")
+            }
+            guard.done(ExxTokens.GUARD_DECLARATION)
+            return true
         }
 
         private fun parseUnroll(depth: Int): Boolean {

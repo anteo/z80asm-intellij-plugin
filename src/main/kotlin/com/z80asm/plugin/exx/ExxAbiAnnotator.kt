@@ -25,7 +25,7 @@ class ExxAbiAnnotator : Annotator {
     private fun annotateBinding(element: PsiElement, holder: AnnotationHolder) {
         val file = element.containingFile
         val offset = element.textOffset
-        if (element.textMatches("stack") && Z80SymbolResolver.isExxStackBlockKeyword(file, offset)) {
+        if (Z80SymbolResolver.isExxBlockKeyword(file, offset)) {
             holder.newSilentAnnotation(HighlightSeverity.INFORMATION).range(element)
                 .textAttributes(DefaultLanguageHighlighterColors.KEYWORD).create()
             return
