@@ -1,5 +1,6 @@
 package com.z80asm.plugin.navigation
 
+import com.intellij.openapi.editor.DefaultLanguageHighlighterColors
 import com.intellij.psi.PsiErrorElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.TokenType
@@ -7,7 +8,9 @@ import com.intellij.psi.search.LocalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
 import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
+import com.z80asm.plugin.Z80SyntaxHighlighter
 import com.z80asm.plugin.exx.ExxSymbols
+import com.z80asm.plugin.exx.ExxSyntaxHighlighter
 import com.z80asm.plugin.exx.ExxTokens
 import com.z80asm.plugin.psi.Z80SymbolPsi
 import com.z80asm.plugin.psi.Z80Tokens
@@ -164,6 +167,46 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertEquals(listOf(target(file, "lo: u8")), targets(file, "context->draw.pair.lo", "lo"))
         assertEquals(listOf(target(file, "hi: u8")), targets(file, "context->draw.pair.hi", "hi"))
         assertNull(targets(file, "context->draw.pixel.hi", "hi"))
+    }
+
+    fun testU16IndexedFieldAssignmentHighlightsAndResolvesBothOperands() {
+        val abi = myFixture.addFileToProject("device.abi", "layout DRV_DEVICE: 1 { status: u8 }")
+        val file = myFixture.addFileToProject("diagnostic.exx", """
+            use "device.abi"
+            struct BS_DIAG_ROW { status: u16 }
+            bs_diag_device(record → HL, row: BS_DIAG_ROW → IX) {
+                keep(IY) {
+                    push(record)
+                    pop(IY)
+                    device: DRV_DEVICE → IY
+                    row->status = u16(A = device->status)
+                    byte_value → A
+                    row->status = u16(byte_value)
+                }
+            }
+        """.trimIndent())
+
+        assertNull(PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java))
+        val conversion = target(file, "u16(A = device->status)", "u16").node
+        val register = target(file, "A = device->status", "A").node
+        assertEquals(ExxTokens.TYPE, conversion.elementType)
+        assertEquals(ExxTokens.REGISTER, register.elementType)
+        assertEquals(listOf(DefaultLanguageHighlighterColors.CLASS_NAME),
+            ExxSyntaxHighlighter.getTokenHighlights(conversion.elementType).toList())
+        assertEquals(listOf(Z80SyntaxHighlighter.REGISTER),
+            ExxSyntaxHighlighter.getTokenHighlights(register.elementType).toList())
+        assertEquals(ExxTokens.POSTFIX_EXPRESSION, conversion.treeParent.elementType)
+        assertEquals(ExxTokens.ASSIGNMENT, register.treeParent.elementType)
+        assertSame(conversion.treeParent, register.treeParent.treeParent)
+
+        val assignments = listOf("row->status = u16(A", "row->status = u16(byte_value)")
+        for (assignment in assignments) {
+            assertEquals(listOf(target(file, "row: BS_DIAG_ROW")), targets(file, assignment, "row"))
+            assertEquals(listOf(target(file, "status: u16")), targets(file, assignment, "status"))
+        }
+        assertEquals(listOf(target(file, "device: DRV_DEVICE")), targets(file, "device->status", "device"))
+        assertEquals(listOf(target(abi, "status: u8")), targets(file, "device->status", "status"))
+        assertEquals(listOf(target(file, "byte_value → A")), targets(file, "u16(byte_value)", "byte_value"))
     }
 
     fun testPackedBitFieldsNavigateToTheirAbiLayout() {
