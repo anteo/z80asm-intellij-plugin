@@ -64,6 +64,7 @@ internal object ExxTokens {
     val POSTFIX_EXPRESSION = token("EXX_POSTFIX_EXPRESSION")
     val VIA_CLAUSE = token("EXX_VIA_CLAUSE")
     val BIT_RANGE = token("EXX_BIT_RANGE")
+    val UNROLL_STATEMENT = token("EXX_UNROLL_STATEMENT")
 }
 
 class ExxParserDefinition : ParserDefinition {

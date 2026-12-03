@@ -11,13 +11,7 @@ import com.intellij.psi.tree.TokenSet
 internal class ExxParser : PsiParser {
     override fun parse(root: IElementType, builder: PsiBuilder): ASTNode {
         val file = builder.mark()
-        val expressions = Expressions(builder)
-        while (!builder.eof()) {
-            ProgressManager.checkCanceled()
-            if (!expressions.parseViaClause() && !expressions.parseBitRange() && !expressions.parse()) {
-                builder.advanceLexer()
-            }
-        }
+        Expressions(builder).parseItems()
         file.done(root)
         return builder.treeBuilt
     }
@@ -26,7 +20,42 @@ internal class ExxParser : PsiParser {
         private val token: String?
             get() = builder.tokenText.takeIf { builder.tokenType?.language == ExxLanguage }
 
-        fun parseViaClause(): Boolean {
+        fun parseItems(depth: Int = 0) {
+            var braces = if (depth == 0) 0 else 1
+            while (!builder.eof()) {
+                ProgressManager.checkCanceled()
+                if (depth != 0) {
+                    when (token) {
+                        "{" -> braces++
+                        "}" -> {
+                            builder.advanceLexer()
+                            if (--braces == 0) return
+                            continue
+                        }
+                    }
+                }
+                if (depth < MAX_DEPTH && parseUnroll(depth)) continue
+                if (!parseViaClause() && !parseBitRange() && !parse()) builder.advanceLexer()
+            }
+            if (depth != 0) builder.error("Expected '}' to close the unroll block")
+        }
+
+        private fun parseUnroll(depth: Int): Boolean {
+            if (builder.tokenType != ExxTokens.KEYWORD || token != "unroll") return false
+            val statement = builder.mark()
+            builder.advanceLexer()
+            if (!lineBreak() && take("(")) {
+                if (!parse(grouped = true)) builder.error("Expected an unroll count")
+                if (!take(")")) builder.error("Expected ')' after the unroll count")
+                if (take("{")) parseItems(depth + 1) else builder.error("Expected an unroll block")
+            } else {
+                builder.error("Expected '(' after 'unroll'")
+            }
+            statement.done(ExxTokens.UNROLL_STATEMENT)
+            return true
+        }
+
+        private fun parseViaClause(): Boolean {
             if (builder.tokenType != ExxTokens.KEYWORD || token != "via") return false
             val clause = builder.mark()
             builder.advanceLexer()
@@ -38,7 +67,7 @@ internal class ExxParser : PsiParser {
             return true
         }
 
-        fun parseBitRange(): Boolean {
+        private fun parseBitRange(): Boolean {
             if (builder.tokenType != ExxTokens.TYPE || token != "bits") return false
             val range = builder.mark()
             builder.advanceLexer()
@@ -51,7 +80,7 @@ internal class ExxParser : PsiParser {
             return true
         }
 
-        fun parse(minimum: Int = 0, grouped: Boolean = false, depth: Int = 0): Boolean {
+        private fun parse(minimum: Int = 0, grouped: Boolean = false, depth: Int = 0): Boolean {
             var left = builder.mark()
             if (!term(grouped, depth)) {
                 left.drop()

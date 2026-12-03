@@ -1,9 +1,11 @@
 package com.z80asm.plugin.navigation
 
+import com.intellij.psi.PsiErrorElement
 import com.intellij.psi.PsiFile
 import com.intellij.psi.TokenType
 import com.intellij.psi.search.LocalSearchScope
 import com.intellij.psi.search.searches.ReferencesSearch
+import com.intellij.psi.util.PsiTreeUtil
 import com.intellij.testFramework.fixtures.BasePlatformTestCase
 import com.z80asm.plugin.exx.ExxSymbols
 import com.z80asm.plugin.exx.ExxTokens
@@ -275,6 +277,49 @@ class ExxNavigationTest : BasePlatformTestCase() {
         }
         assertEquals(listOf(target(file, "ptr → IX")), targets(file, "*ptr", "ptr"))
         assertEquals(listOf(target(file, "mode_byte → B")), targets(file, "u16(mode_byte)", "mode_byte"))
+    }
+
+    fun testUnrollGroupsItsBlockAndPreservesSymbolNavigation() {
+        val file = myFixture.addFileToProject("unroll.exx", """
+            const STEPS = 3
+            visit() {
+                unroll (2 * (STEPS + 1))
+                {
+                    cursor → HL
+                    unroll (STEPS - 1) {
+                        if (Z) break
+                        ++cursor
+                    }
+                    ++cursor
+                }
+                ++cursor
+            }
+        """.trimIndent())
+        val keyword = target(file, "unroll (2")
+        val outer = keyword.node.treeParent
+        val inner = target(file, "unroll (STEPS").node.treeParent
+        assertEquals(ExxTokens.KEYWORD, keyword.node.elementType)
+        assertEquals(ExxTokens.UNROLL_STATEMENT, outer.elementType)
+        assertEquals(ExxTokens.UNROLL_STATEMENT, inner.elementType)
+        assertSame(outer, inner.treeParent)
+        assertTrue(outer.text.endsWith("}"))
+        assertNull(PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java))
+
+        val count = target(file, "STEPS = 3")
+        assertEquals(listOf(count), targets(file, "STEPS + 1"))
+        assertEquals(listOf(count), targets(file, "STEPS - 1"))
+        val cursor = target(file, "cursor → HL")
+        val reads = Regex("\\+\\+cursor").findAll(file.text).map { it.range.first + 2 }.toList()
+        for (read in reads.dropLast(1)) assertEquals(listOf(cursor), targetsAt(file, read))
+        assertNull(targetsAt(file, reads.last()))
+        assertEquals(reads.dropLast(1).toSet(), ReferencesSearch.search(cursor, LocalSearchScope(file))
+            .findAll().map { it.element.textOffset }.toSet())
+    }
+
+    fun testUnrollRequiresABraceDelimitedBody() {
+        val file = myFixture.addFileToProject("missing_body.exx", "visit() { unroll (7) ++HL }")
+        assertEquals("Expected an unroll block",
+            PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java)?.errorDescription)
     }
 
     fun testArithmeticFlagResultsPreserveTupleAndResolveNamedFlags() {
