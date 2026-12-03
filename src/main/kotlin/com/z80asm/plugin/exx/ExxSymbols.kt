@@ -20,7 +20,8 @@ internal class ExxSymbols(source: CharSequence) {
             get() = if (prefixUpdate) null else location?.register
     }
     data class Call(val name: String, val offset: Int, val arguments: List<CallArgument>, val target: RegisterLocation?)
-    data class ProcedureType(val symbol: Z80SourceSymbol, val parameters: List<RegisterLocation>)
+    data class Parameter(val name: String, val offset: Int, val location: RegisterLocation, val hasDefault: Boolean)
+    data class ProcedureType(val symbol: Z80SourceSymbol, val parameters: List<Parameter>)
     data class TypedRegister(val type: String, val register: String)
     data class ViaClause(val macro: String, val operands: List<String>)
     data class ViaReference(val name: String, val macro: Boolean = false)
@@ -32,7 +33,6 @@ internal class ExxSymbols(source: CharSequence) {
         val visibleFrom: Int = symbol.offset
     )
     private data class Name(val text: String, val start: Int, val end: Int)
-    private data class Parameter(val name: Token, val location: RegisterLocation)
     private data class StackBlock(val body: Int, val alias: Token, val register: Token)
     private data class Assembly(val range: TextRange, val source: Z80SourceSymbols, val symbols: Z80ResolvedSymbols)
 
@@ -50,7 +50,7 @@ internal class ExxSymbols(source: CharSequence) {
     private val optionalResultMarkers = mutableSetOf<Int>()
     private val procedureLabels = mutableMapOf<String, MutableList<Z80SourceSymbol>>()
     private val procedureBodies = mutableListOf<Pair<Int, Scope>>()
-    private val signatures = mutableMapOf<String, MutableList<List<RegisterLocation>>>()
+    private val procedureSignatures = mutableMapOf<String, MutableList<List<Parameter>>>()
     private val procedureTypes = mutableMapOf<String, MutableList<ProcedureType>>()
     private val typeReferences = mutableMapOf<Int, String>()
     private val typedRegisters = mutableMapOf<Int, TypedRegister>()
@@ -129,18 +129,20 @@ internal class ExxSymbols(source: CharSequence) {
                             val body = afterClause(frame, "clobbers")
                             val definition = !signatureOnly && tokens.getOrNull(body)?.text == "{"
                             val declaration = signatureOnly && tokens.getOrNull(body)?.type != ExxTokens.ARROW
-                            val parameters = if (definition || declaration) readParameters(nameIndex + 2, close) else emptyList()
+                            val parameters = if (definition || declaration) {
+                                readParameters(nameIndex + 1, typeDeclaration)
+                            } else emptyList()
                             if (typeDeclaration && declaration) {
                                 val symbol = declare(name, Z80SymbolType.PROCEDURE_TYPE)
                                 procedureTypes.getOrPut(name.text) { mutableListOf() }
-                                    .add(ProcedureType(symbol, parameters.map { it.location }))
+                                    .add(ProcedureType(symbol, parameters))
                                 for (parameter in parameters) {
                                     if (parameter.location.register == null) {
-                                        bindingErrors[parameter.name.offset] = "A procedure type requires register parameters"
+                                        bindingErrors[parameter.offset] = "A procedure type requires register parameters"
                                     }
                                 }
                             } else if (definition || declaration) {
-                                signatures.getOrPut(name.text) { mutableListOf() }.add(parameters.map { it.location })
+                                procedureSignatures.getOrPut(name.text) { mutableListOf() }.add(parameters)
                             }
                             if (external && declaration) {
                                 imports.add(declare(name, Z80SymbolType.LABEL))
@@ -153,15 +155,15 @@ internal class ExxSymbols(source: CharSequence) {
                                 global(name, Z80SymbolType.LABEL)
                                 procedureNames.add(name.text)
                                 procedure = name.text
-                                val scope = Scope(name.offset, source.length, 1)
+                                val scope = Scope(tokens[body].offset, source.length, 1)
                                 scopes.add(scope)
                                 procedureBodies.add(tokens[body].offset to scope)
                                 for (param in parameters) {
-                                    val symbol = declare(param.name, Z80SymbolType.PARAMETER)
+                                    val symbol = declare(param.offset, Z80SymbolType.PARAMETER, param.name)
                                     locals.add(Local(symbol, scope, param.location.layout, param.location.register))
                                 }
-                                parameterLayouts = parameters.mapNotNull { (_, location) ->
-                                    val (register, layout) = location
+                                parameterLayouts = parameters.mapNotNull { param ->
+                                    val (register, layout) = param.location
                                     if (register != null && layout != null) register to layout else null
                                 }.toMap()
                                 index = body + 1
@@ -253,8 +255,8 @@ internal class ExxSymbols(source: CharSequence) {
     fun isStackBlockKeyword(offset: Int): Boolean = offset in stackBlockKeywords
     fun bindingError(offset: Int): String? = bindingErrors[offset]
     fun typedRegister(offset: Int): TypedRegister? = typedRegisters[offset]
-    fun signatures(name: String): List<List<RegisterLocation>> = signatures[name].orEmpty()
     fun procedureTypes(name: String): List<ProcedureType> = procedureTypes[name].orEmpty()
+    fun signatures(name: String): List<List<Parameter>> = procedureSignatures[name].orEmpty()
     fun viaClause(externalOffset: Int): ViaClause? = viaClauses[externalOffset]
     fun viaReference(offset: Int): ViaReference? = viaReferences[offset]
     fun viaError(offset: Int): String? = if (offset in viaKeywords) bindingErrors[offset]
@@ -417,20 +419,44 @@ internal class ExxSymbols(source: CharSequence) {
         return tokens.size
     }
 
-    private fun readParameters(start: Int, end: Int): List<Parameter> = buildList {
-        for (index in start until end) {
+    private fun readParameters(open: Int, typeDeclaration: Boolean): List<Parameter> = buildList {
+        var afterDefault = false
+        for (range in callArguments(open, allowTrailingComma = true).orEmpty()) {
+            val index = range.first
             val name = tokens[index]
-            if (!name.isName() || tokens[index - 1].text !in setOf("(", ",")) continue
-            val type = if (tokens.getOrNull(index + 1)?.text == ":") qualifiedAt(index + 2) else null
+            if (!name.isName() && !name.isResultSlot()) continue
+            val type = if (index + 1 in range && tokens[index + 1].text == ":") qualifiedAt(index + 2) else null
             val location = type?.end ?: index + 1
-            val register = tokens.getOrNull(location + 1)?.takeIf {
-                tokens.getOrNull(location)?.type == ExxTokens.ARROW && it.text != "stack"
+            val binding = tokens.getOrNull(location + 1)?.takeIf {
+                location + 1 in range && tokens[location].type == ExxTokens.ARROW
             }
+            val register = binding?.takeUnless { it.text == "stack" }
             if (type != null) {
                 recordTypeReference(type)
                 if (register != null) typedRegisters[register.offset] = TypedRegister(type.text, register.text)
             }
-            add(Parameter(name, RegisterLocation(register?.text, type?.text)))
+            val equalIndex = when {
+                binding == null -> location
+                binding.text == "stack" -> location + 5
+                else -> location + 2
+            }
+            val equals = tokens.getOrNull(equalIndex)?.takeIf { equalIndex in range && it.type == ExxTokens.EQUALS }
+            val hasDefault = if (equals != null) {
+                afterDefault = true
+                val error = when {
+                    typeDeclaration -> "Procedure types cannot declare parameter defaults"
+                    type != null || register?.type != ExxTokens.REGISTER ->
+                        "Parameter defaults require an untyped data register"
+                    equalIndex == range.last -> "Expected a parameter default expression"
+                    else -> null
+                }
+                if (error != null) bindingErrors[name.offset] = error
+                error == null
+            } else {
+                if (afterDefault) bindingErrors[name.offset] = "Required parameter ${name.text} follows a default parameter"
+                false
+            }
+            add(Parameter(name.text, name.offset, RegisterLocation(register?.text, type?.text), hasDefault))
         }
     }
 
@@ -725,7 +751,10 @@ internal class ExxSymbols(source: CharSequence) {
     }
 
     private fun declare(token: Token, type: Z80SymbolType, name: String = token.text): Z80SourceSymbol =
-        Z80SourceSymbol(name, type, token.offset, "").also { declarations[token.offset] = it }
+        declare(token.offset, type, name)
+
+    private fun declare(offset: Int, type: Z80SymbolType, name: String): Z80SourceSymbol =
+        Z80SourceSymbol(name, type, offset, "").also { declarations[offset] = it }
 
     private fun matchingParen(open: Int): Int? {
         var depth = 0
@@ -779,6 +808,7 @@ internal class ExxSymbols(source: CharSequence) {
             "HL" -> "H" to "L"
             else -> null
         }
+
 
         private fun tokenize(source: CharSequence): List<Token> = buildList {
             val lexer = ExxLexer().apply { start(source) }

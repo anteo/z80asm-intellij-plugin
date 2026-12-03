@@ -560,6 +560,66 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertEquals("Argument expects D, got DE", error("nonadjacent(DE, A)", "DE"))
     }
 
+    fun testRegisterDefaultsAreInheritedAndAppliedAfterPairGrouping() {
+        val abi = myFixture.addFileToProject("write.abi", """
+            const LIMIT_BASE = 78
+            extern write(port → BC, limit → DE = LIMIT_BASE + 2)
+            extern draw(high → D, low → E, mode → A = 0)
+        """.trimIndent())
+        val file = myFixture.addFileToProject("write.exx", """
+            use "write.abi"
+            write(port → BC, limit → DE) {}
+            demo() {
+                write(BC)
+                write(B = 3, C = 4)
+                write(BC, DE = 80)
+                draw(DE)
+                write()
+                write(BC, DE, A)
+                write(B = 9)
+            }
+        """.trimIndent())
+
+        val equals = target(abi, "limit → DE = LIMIT_BASE + 2", "=")
+        assertEquals(ExxTokens.ASSIGNMENT, equals.node.treeParent.elementType)
+        assertEquals(listOf(target(abi, "LIMIT_BASE = 78")), targets(abi, "LIMIT_BASE + 2", "LIMIT_BASE"))
+        assertEquals(listOf(target(file, "write(port")), targets(file, "write(BC)", "write"))
+
+        fun error(text: String, token: String) = Z80SymbolResolver.exxCallArgumentError(file, offset(file, text, token))
+        for (call in listOf("write(BC)", "write(B = 3, C = 4)", "write(BC, DE = 80)", "draw(DE)")) {
+            assertNull(error(call, call.substringBefore('(')))
+        }
+        assertEquals("write: missing required argument port", error("write()", "write"))
+        assertEquals("write expects at most 2 arguments", error("write(BC, DE, A)", "write"))
+        assertEquals("Assignment to B requires an adjacent assignment to C for BC", error("write(B = 9)", "B"))
+    }
+
+    fun testRegisterDefaultsRequireTrailingUntypedRegisters() {
+        val file = myFixture.addFileToProject("limits.exx", """
+            const BASE = 40
+            struct HEADER { byte: u8 }
+            same(BASE → E = 3, limit -> HL = (BASE << 1)) {}
+            extern bad_order(limit → DE = 1, buffer → HL)
+            extern bad_stack(value: u16 → stack[2] = 0)
+            extern bad_type(pointer: HEADER → IX = 0)
+            extern bad_flag(carry → CF = 0)
+            type HANDLER(limit → BC = 0)
+            demo() { same() }
+        """.trimIndent())
+
+        assertEquals(ExxTokens.ASSIGNMENT, target(file, "limit -> HL =", "=").node.treeParent.elementType)
+        assertEquals(listOf(target(file, "BASE = 40")), targets(file, "BASE << 1", "BASE"))
+        assertNull(Z80SymbolResolver.exxCallArgumentError(file, offset(file, "same()", "same")))
+        assertEquals("Required parameter buffer follows a default parameter",
+            Z80SymbolResolver.exxBindingError(file, offset(file, "buffer → HL", "buffer")))
+        for ((snippet, name) in listOf("value: u16" to "value", "pointer: HEADER" to "pointer", "carry → CF" to "carry")) {
+            assertEquals("Parameter defaults require an untyped data register",
+                Z80SymbolResolver.exxBindingError(file, offset(file, snippet, name)))
+        }
+        assertEquals("Procedure types cannot declare parameter defaults",
+            Z80SymbolResolver.exxBindingError(file, offset(file, "HANDLER(limit → BC", "limit")))
+    }
+
     fun testTypedRegisterAliasesUseTheirOwnLayoutAndScope() {
         val abi = myFixture.addFileToProject("video.abi", """
             layout VIDEO.SURFACE: 1 { map_id: u8 }

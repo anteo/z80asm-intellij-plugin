@@ -155,6 +155,8 @@ internal class ExxParser : PsiParser {
                 argument.drop()
                 return false
             }
+            if (take(":")) parse(minimum = 1, grouped = true, depth = depth)
+            if (take("→")) parse(minimum = 1, grouped = true, depth = depth)
             if (take("=")) {
                 parse(minimum = 1, grouped = true, depth = depth)
                 argument.done(ExxTokens.ASSIGNMENT)

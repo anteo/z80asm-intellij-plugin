@@ -118,7 +118,12 @@ object Z80SymbolResolver {
                         val type = call.target.layout.takeIf { call.target.register != null } ?: continue
                         visible.flatMap { owner -> owner.procedureTypes(type).map { it.parameters } }
                     }
-                    val checks = declarations.distinct().map { checkExxArguments(call, it) }
+                    val signatures = declarations.groupBy { parameters -> parameters.map { it.location } }.values.map { group ->
+                        group.first().mapIndexed { index, parameter ->
+                            parameter.copy(hasDefault = group.any { it[index].hasDefault })
+                        }
+                    }
+                    val checks = signatures.map { checkExxArguments(call, it) }
                     val check = checks.singleOrNull() ?: checks.filter { it.aligned }.singleOrNull() ?: continue
                     putAll(check.errors)
                 }
@@ -128,14 +133,14 @@ object Z80SymbolResolver {
 
     private data class ExxArgumentCheck(val aligned: Boolean, val errors: Map<Int, String>)
 
-    private fun checkExxArguments(call: ExxSymbols.Call, parameters: List<ExxSymbols.RegisterLocation>): ExxArgumentCheck {
+    private fun checkExxArguments(call: ExxSymbols.Call, parameters: List<ExxSymbols.Parameter>): ExxArgumentCheck {
         val errors = mutableMapOf<Int, String>()
         var argumentIndex = 0
         var parameterIndex = 0
         while (argumentIndex < call.arguments.size && parameterIndex < parameters.size) {
             val argument = call.arguments[argumentIndex++]
             val parameter = parameters[parameterIndex++]
-            var expected = parameter.register ?: continue
+            var expected = parameter.location.register ?: continue
             val actual = argument.groupRegister
             val expectedBytes = ExxSymbols.pairBytes(expected)
             if (argument.assignment && actual != null && expectedBytes != null &&
@@ -146,24 +151,32 @@ object Z80SymbolResolver {
                     errors[argument.offset] = "Assignment to $actual requires an adjacent assignment to $other for $expected"
                     return ExxArgumentCheck(false, errors)
                 }
-                checkExxArgument(argument, actual, parameter.layout, errors)
-                checkExxArgument(next, other, parameter.layout, errors)
+                checkExxArgument(argument, actual, parameter.location.layout, errors)
+                checkExxArgument(next, other, parameter.location.layout, errors)
                 argumentIndex++
                 continue
             }
 
             val actualBytes = ExxSymbols.pairBytes(actual)
-            val nextRegister = parameters.getOrNull(parameterIndex)?.register
+            val nextRegister = parameters.getOrNull(parameterIndex)?.location?.register
             if (actual != null && actualBytes != null &&
                 ((expected == actualBytes.first && nextRegister == actualBytes.second) ||
                     (expected == actualBytes.second && nextRegister == actualBytes.first))) {
                 expected = actual
                 parameterIndex++
             }
-            checkExxArgument(argument, expected, parameter.layout, errors)
+            checkExxArgument(argument, expected, parameter.location.layout, errors)
         }
-        val aligned = argumentIndex == call.arguments.size && parameterIndex == parameters.size
-        if (!aligned) errors[call.offset] = "${call.name} expects ${parameters.size} arguments"
+        val missing = parameters.drop(parameterIndex).firstOrNull { !it.hasDefault }
+        val aligned = argumentIndex == call.arguments.size && missing == null
+        if (!aligned) {
+            errors[call.offset] = when {
+                parameters.lastOrNull()?.hasDefault != true -> "${call.name} expects ${parameters.size} arguments"
+                argumentIndex < call.arguments.size -> "${call.name} expects at most ${parameters.size} arguments"
+                missing != null -> "${call.name}: missing required argument ${missing.name}"
+                else -> "${call.name} expects ${parameters.size} arguments"
+            }
+        }
         return ExxArgumentCheck(aligned, errors)
     }
 
