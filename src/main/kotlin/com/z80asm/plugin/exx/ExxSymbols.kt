@@ -58,13 +58,12 @@ internal class ExxSymbols(source: CharSequence) {
     private val typeReferences = mutableMapOf<Int, String>()
     private val typedRegisters = mutableMapOf<Int, TypedRegister>()
     private val bindingErrors = mutableMapOf<Int, String>()
-    private val stackBlockKeywords = mutableSetOf<Int>()
+    private val contextualKeywords = mutableSetOf<Int>()
     private val relocationOperands = mutableSetOf<Int>()
     private val viaClauses = mutableMapOf<Int, ViaClause>()
     private val viaReferences = mutableMapOf<Int, ViaReference>()
     private val viaKeywords = mutableSetOf<Int>()
     private val guards = mutableListOf<Z80SourceSymbol>()
-    private val guardKeywords = mutableSetOf<Int>()
     private val guardCalls = mutableMapOf<Int, String>()
 
     init {
@@ -94,7 +93,7 @@ internal class ExxSymbols(source: CharSequence) {
                 if (token.text == "guard") {
                     val guard = readGuard(index)
                     if (guard != null) {
-                        guardKeywords.add(token.offset)
+                        contextualKeywords.add(token.offset)
                         guards.add(declare(guard.name, Z80SymbolType.GUARD))
                         val scope = Scope(guard.name.offset, source.length, 1, guardBody = true)
                         scopes.add(scope)
@@ -151,6 +150,10 @@ internal class ExxSymbols(source: CharSequence) {
                             val definition = !signatureOnly && tokens.getOrNull(body)?.text == "{"
                             val declaration = signatureOnly && tokens.getOrNull(body)?.type != ExxTokens.ARROW
                             val parameters = if (definition || declaration) {
+                                if (body > frame) {
+                                    val frameRegister = if (frame > close + 1) tokens[close + 3].text else null
+                                    checkClobbers(frame, body, frameRegister)
+                                }
                                 readParameters(nameIndex + 1, typeDeclaration)
                             } else emptyList()
                             if (typeDeclaration && declaration) {
@@ -199,7 +202,7 @@ internal class ExxSymbols(source: CharSequence) {
                 val scope = scopes.last()
                 if (scope.guardBody && (token.text == "save" || token.text == "restore") &&
                     tokens.getOrNull(index + 1)?.text == "{") {
-                    guardKeywords.add(token.offset)
+                    contextualKeywords.add(token.offset)
                 }
                 if (scope.literalType == null && token.type == ExxTokens.KEYWORD && token.text == "keep") {
                     readGuardCalls(index + 1)
@@ -275,7 +278,7 @@ internal class ExxSymbols(source: CharSequence) {
 
     fun isOptionalResultMarker(offset: Int): Boolean = offset in optionalResultMarkers
     fun isTypeReference(offset: Int): Boolean = offset in typeReferences
-    fun isBlockKeyword(offset: Int): Boolean = offset in stackBlockKeywords || offset in guardKeywords
+    fun isContextualKeyword(offset: Int): Boolean = offset in contextualKeywords
     fun guardDefinitions(name: String): List<Z80SourceSymbol> = guards.filter { it.name == name }
     fun guardCall(offset: Int): String? = guardCalls[offset]
     fun bindingError(offset: Int): String? = bindingErrors[offset]
@@ -294,7 +297,7 @@ internal class ExxSymbols(source: CharSequence) {
             ProgressManager.checkCanceled()
             val callee = tokens[index]
             if (!callee.isName() || tokens.getOrNull(index + 1)?.text != "(" ||
-                callee.offset in declarations || isBlockKeyword(callee.offset) || callee.offset in guardCalls ||
+                callee.offset in declarations || isContextualKeyword(callee.offset) || callee.offset in guardCalls ||
                 tokens.getOrNull(index - 1)?.text in setOf(".", "->") ||
                 !isInsideProcedure(callee.offset)) continue
             val arguments = callArguments(index + 1, allowTrailingComma = true) ?: continue
@@ -571,7 +574,7 @@ internal class ExxSymbols(source: CharSequence) {
     }
 
     private fun addStackBinding(stack: StackBlock, scope: Scope) {
-        stackBlockKeywords.add(stack.keyword)
+        contextualKeywords.add(stack.keyword)
         if (stack.register.text in STACK_POINTER_REGISTERS) {
             addBinding(stack.alias, scope, null, stack.register.text, visibleFrom = tokens[stack.body].offset)
         } else {
@@ -861,6 +864,21 @@ internal class ExxSymbols(source: CharSequence) {
         if (tokens.getOrNull(start)?.text == name && tokens.getOrNull(start + 1)?.text == "(") {
             matchingParen(start + 1)?.plus(1) ?: start
         } else start
+
+    private fun checkClobbers(start: Int, end: Int, frameRegister: String?) {
+        val operands = tokens.subList(start + 2, end - 1)
+        val error = when {
+            operands.size != 1 -> "'any' must stand alone in clobbers(any)"
+            frameRegister == "IX" || frameRegister == "IY" ->
+                "Frame register $frameRegister must be preserved by the procedure ABI"
+            else -> null
+        }
+        for (operand in operands) {
+            if (operand.text != "any") continue
+            contextualKeywords.add(operand.offset)
+            if (error != null) bindingErrors[operand.offset] = error
+        }
+    }
 
     private fun isStatementStart(index: Int): Boolean =
         tokens[index].newLine || tokens.getOrNull(index - 1)?.text in setOf("{", "}", ";")

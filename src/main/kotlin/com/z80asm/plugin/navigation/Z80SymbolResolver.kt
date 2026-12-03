@@ -90,7 +90,7 @@ object Z80SymbolResolver {
         return source.isTypeReference(offset) || source.declarationAt(offset)?.type == Z80SymbolType.PROCEDURE_TYPE
     }
 
-    internal fun isExxBlockKeyword(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isBlockKeyword(offset)
+    internal fun isExxContextualKeyword(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isContextualKeyword(offset)
 
     internal fun exxViaError(file: PsiFile, offset: Int): String? = exxSymbols(file).viaError(offset)
 
@@ -306,7 +306,7 @@ object Z80SymbolResolver {
                     exxSymbols(owner).guardDefinitions(guard).map { toDefinition(owner, it, guard) }
                 }
             }
-            if (source.isBlockKeyword(offset)) return emptyList()
+            if (source.isContextualKeyword(offset)) return emptyList()
             source.localDefinitions(name, offset).takeIf { it.isNotEmpty() }?.let { locals ->
                 return locals.map { toDefinition(file, it, it.name) }
             }

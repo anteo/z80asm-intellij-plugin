@@ -479,7 +479,7 @@ class ExxNavigationTest : BasePlatformTestCase() {
 
         assertEquals(listOf(target(file, "SAMPLE_BYTES = 4")), targets(file, "SAMPLE_BYTES + 1"))
         val block = target(file, "stack(\n", "stack")
-        assertTrue(Z80SymbolResolver.isExxBlockKeyword(file, block.textOffset))
+        assertTrue(Z80SymbolResolver.isExxContextualKeyword(file, block.textOffset))
         assertNull(block.reference)
         assertNull(targetsAt(file, block.textOffset))
         assertEquals(listOf(target(file, "stack(encoded")), targets(file, "stack(A)"))
@@ -611,10 +611,10 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertNull(Z80SymbolResolver.exxBindingError(abi, restoreAlias.textOffset))
 
         for (keyword in listOf("guard", "save", "restore")) {
-            assertTrue(Z80SymbolResolver.isExxBlockKeyword(abi, offset(abi, keyword, keyword)))
+            assertTrue(Z80SymbolResolver.isExxContextualKeyword(abi, offset(abi, keyword, keyword)))
         }
         for (name in listOf("save", "restore")) {
-            assertFalse(Z80SymbolResolver.isExxBlockKeyword(source, offset(source, "$name() {}", name)))
+            assertFalse(Z80SymbolResolver.isExxContextualKeyword(source, offset(source, "$name() {}", name)))
         }
     }
 
@@ -638,7 +638,7 @@ class ExxNavigationTest : BasePlatformTestCase() {
 
         assertNull(PsiTreeUtil.findChildOfType(abi, PsiErrorElement::class.java))
         val keyword = target(abi, "stack(MAP_CTX_SIZE", "stack")
-        assertTrue(Z80SymbolResolver.isExxBlockKeyword(abi, keyword.textOffset))
+        assertTrue(Z80SymbolResolver.isExxContextualKeyword(abi, keyword.textOffset))
         assertNull(keyword.reference)
         assertEquals(listOf(target(abi, "MAP_CTX_SIZE = 8")), targets(abi, "MAP_CTX_SIZE + window", "MAP_CTX_SIZE"))
         assertEquals(listOf(target(abi, "const window", "window")), targets(abi, "MAP_CTX_SIZE + window", "window"))
@@ -650,6 +650,37 @@ class ExxNavigationTest : BasePlatformTestCase() {
             ReferencesSearch.search(snapshot, LocalSearchScope(abi)).findAll().map { it.element.textOffset }.toSet())
         assertEquals(listOf(target(abi, "guard map_window", "map_window")), targets(source, "map_window(1)", "map_window"))
         assertNull(targets(source, "snapshot[0]", "snapshot"))
+    }
+
+    fun testClobbersAnyIsContextualToProcedureContracts() {
+        val abi = myFixture.addFileToProject("effects.abi", """
+            extern BC read() clobbers(any)
+            type BC READER() clobbers(any)
+            extern mixed() clobbers(any, AF)
+        """.trimIndent())
+        val file = myFixture.addFileToProject("effects.exx", """
+            use "effects.abi"
+            BC demo_main() clobbers(any) { return read() }
+            framed(value: u8) frame(IX) clobbers(any) {}
+            inline_call(any → IX) clobbers(IX) {
+                asm() clobbers(any) { ld ix,1 }
+            }
+        """.trimIndent())
+
+        for ((source, contract) in listOf(abi to "read() clobbers(any)", abi to "READER() clobbers(any)",
+            file to "demo_main() clobbers(any)")) {
+            val keyword = target(source, contract, "any")
+            assertTrue(Z80SymbolResolver.isExxContextualKeyword(source, keyword.textOffset))
+            assertNull(keyword.reference)
+            assertNull(Z80SymbolResolver.exxBindingError(source, keyword.textOffset))
+        }
+        assertEquals(listOf(target(abi, "read() clobbers(any)")), targets(file, "return read()", "read"))
+        assertEquals("'any' must stand alone in clobbers(any)",
+            Z80SymbolResolver.exxBindingError(abi, offset(abi, "mixed() clobbers(any, AF)", "any")))
+        assertEquals("Frame register IX must be preserved by the procedure ABI",
+            Z80SymbolResolver.exxBindingError(file, offset(file, "frame(IX) clobbers(any)", "any")))
+        assertFalse(Z80SymbolResolver.isExxContextualKeyword(file, offset(file, "asm() clobbers(any)", "any")))
+        assertEquals(listOf(target(file, "any → IX")), targets(file, "asm() clobbers(any)", "any"))
     }
 
     fun testRegisterDefaultsAreInheritedAndAppliedAfterPairGrouping() {
