@@ -31,8 +31,13 @@ class ExxAbiAnnotator : Annotator {
         } else if (Z80SymbolResolver.isExxTypeName(file, offset)) {
             holder.newSilentAnnotation(HighlightSeverity.INFORMATION).range(element)
                 .textAttributes(DefaultLanguageHighlighterColors.CLASS_NAME).create()
-        } else if (element.node.treeParent?.elementType == ExxTokens.FLAG_RESULT_BINDING &&
-            Z80SymbolResolver.declarationAt(file, offset)?.type == Z80SymbolType.FLAG_ALIAS) {
+        } else if (when (element.node.treeParent?.elementType) {
+                ExxTokens.FLAG_RESULT_BINDING ->
+                    Z80SymbolResolver.declarationAt(file, offset)?.type == Z80SymbolType.FLAG_ALIAS
+                ExxTokens.GUARD_BUFFER_BINDING ->
+                    Z80SymbolResolver.declarationAt(file, offset)?.type == Z80SymbolType.PARAMETER
+                else -> false
+            }) {
             holder.newSilentAnnotation(HighlightSeverity.INFORMATION).range(element)
                 .textAttributes(DefaultLanguageHighlighterColors.LOCAL_VARIABLE).create()
         }

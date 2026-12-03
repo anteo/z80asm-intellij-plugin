@@ -10,7 +10,7 @@ import com.z80asm.plugin.navigation.Z80SymbolType
 import com.z80asm.plugin.psi.Z80Tokens
 
 /** A tolerant declaration scan for the editor, including incomplete procedure bodies. */
-internal class ExxSymbols(source: CharSequence) {
+internal class ExxSymbols(source: CharSequence, private val resolveGuardBuffer: (String) -> String? = { null }) {
     data class RegisterLocation(val register: String?, val layout: String?)
     data class CallArgument(
         val offset: Int, val location: RegisterLocation? = null, val alias: Boolean = false,
@@ -23,6 +23,7 @@ internal class ExxSymbols(source: CharSequence) {
     data class Parameter(val name: String, val offset: Int, val location: RegisterLocation, val hasDefault: Boolean)
     data class Signature(val parameters: List<Parameter>, val outputs: List<String>, val guaranteedOutputs: Set<String>)
     data class ProcedureType(val symbol: Z80SourceSymbol, val signature: Signature)
+    data class GuardDefinition(val symbol: Z80SourceSymbol, val bufferRegister: String?)
     data class TypedRegister(val type: String, val register: String)
     data class ViaClause(val macro: String, val operands: List<String>)
     data class ViaReference(val name: String, val macro: Boolean = false)
@@ -33,7 +34,7 @@ internal class ExxSymbols(source: CharSequence) {
     )
     private data class Local(
         val symbol: Z80SourceSymbol, val scope: Scope, val layout: String? = null, val register: String? = null,
-        val visibleFrom: Int = symbol.offset
+        val visibleFrom: Int = symbol.offset, val guardBuffer: String? = null
     )
     private data class Name(val text: String, val start: Int, val end: Int)
     private data class StackBlock(val keyword: Int, val body: Int, val alias: Token, val register: Token)
@@ -64,7 +65,7 @@ internal class ExxSymbols(source: CharSequence) {
     private val viaClauses = mutableMapOf<Int, ViaClause>()
     private val viaReferences = mutableMapOf<Int, ViaReference>()
     private val viaKeywords = mutableSetOf<Int>()
-    private val guards = mutableListOf<Z80SourceSymbol>()
+    private val guards = mutableListOf<GuardDefinition>()
     private val guardCalls = mutableMapOf<Int, String>()
 
     init {
@@ -95,7 +96,8 @@ internal class ExxSymbols(source: CharSequence) {
                     val guard = readGuard(index)
                     if (guard != null) {
                         contextualKeywords.add(token.offset)
-                        guards.add(declare(guard.name, Z80SymbolType.GUARD))
+                        val register = guard.stack?.register?.text?.takeIf { it in STACK_POINTER_REGISTERS }
+                        guards.add(GuardDefinition(declare(guard.name, Z80SymbolType.GUARD), register))
                         val scope = Scope(guard.name.offset, source.length, 1, guardBody = true)
                         scopes.add(scope)
                         for (parameter in guard.parameters) locals.add(Local(declare(parameter, Z80SymbolType.PARAMETER), scope))
@@ -212,7 +214,11 @@ internal class ExxSymbols(source: CharSequence) {
                     contextualKeywords.add(token.offset)
                 }
                 if (scope.literalType == null && token.type == ExxTokens.KEYWORD && token.text == "keep") {
-                    readGuardCalls(index + 1)
+                    val bodyStart = readKeep(index + 1, source.length, scopes)
+                    if (bodyStart != null) {
+                        index = bodyStart
+                        continue
+                    }
                 }
                 if (scope.literalType == null && token.text == "stack") {
                     val stack = readStackBlock(index)
@@ -286,7 +292,7 @@ internal class ExxSymbols(source: CharSequence) {
     fun isOptionalResultMarker(offset: Int): Boolean = offset in optionalResultMarkers
     fun isTypeReference(offset: Int): Boolean = offset in typeReferences
     fun isContextualKeyword(offset: Int): Boolean = offset in contextualKeywords
-    fun guardDefinitions(name: String): List<Z80SourceSymbol> = guards.filter { it.name == name }
+    fun guardDefinitions(name: String): List<GuardDefinition> = guards.filter { it.symbol.name == name }
     fun guardCall(offset: Int): String? = guardCalls[offset]
     fun bindingError(offset: Int): String? = bindingErrors[offset]
     fun typedRegister(offset: Int): TypedRegister? = typedRegisters[offset]
@@ -324,7 +330,7 @@ internal class ExxSymbols(source: CharSequence) {
     fun localDefinitions(name: String, offset: Int): List<Z80SourceSymbol> {
         if (isTypeReference(offset)) return emptyList()
         if (offset in relocationOperands) {
-            return listOfNotNull(visibleLocal(name, offset, false)?.takeIf { it.register != null }?.symbol)
+            return listOfNotNull(visibleLocal(name, offset, false)?.takeIf { it.register != null || it.guardBuffer != null }?.symbol)
         }
         val raw = assembly.firstOrNull { it.range.containsOffset(offset) }
         if (raw != null) {
@@ -339,7 +345,7 @@ internal class ExxSymbols(source: CharSequence) {
         if (access != null && access.end == access.start + 3 && name in setOf("lo", "hi") &&
             tokens.getOrNull(access.start - 1)?.text != "->") {
             val base = visibleLocal(tokens[access.start].text, offset, false)
-            if (base?.register in setOf("BC", "DE", "HL")) return listOfNotNull(base?.symbol)
+            if (pairBytes(registerOf(base)) != null) return listOfNotNull(base?.symbol)
         }
         if (literalFields.containsKey(offset) || (access != null && access.end > access.start + 1) ||
             tokens.getOrNull(index - 1)?.text == "->") return emptyList()
@@ -611,16 +617,29 @@ internal class ExxSymbols(source: CharSequence) {
         return Guard(name, body, parameters, stack)
     }
 
-    private fun readGuardCalls(open: Int) {
-        if (tokens.getOrNull(open)?.text != "(") return
-        val close = matchingParen(open) ?: return
-        if (tokens.getOrNull(close + 1)?.text != "{") return
-        for (range in callArguments(open, allowTrailingComma = true).orEmpty()) {
-            val item = unwrapParentheses(range)
+    private fun readKeep(open: Int, sourceEnd: Int, scopes: MutableList<Scope>): Int? {
+        if (tokens.getOrNull(open)?.text != "(") return null
+        val close = matchingParen(open) ?: return null
+        val body = close + 1
+        val bodyToken = tokens.getOrNull(body)?.takeIf { it.text == "{" } ?: return null
+        val entries = callArguments(open, allowTrailingComma = true) ?: return null
+        val scope = Scope(bodyToken.offset, sourceEnd, scopes.size + 1)
+        for (range in entries) {
+            val alias = tokens[range.last].takeIf {
+                range.last > range.first && tokens[range.last - 1].text == "→" && it.isName()
+            }
+            val call = if (alias == null) range else range.first..(range.last - 2)
+            if (call.isEmpty()) continue
+            val item = unwrapParentheses(call)
             val name = qualifiedAt(item.first) ?: continue
             if (name.end > item.last || tokens[name.end].text != "(" || matchingParen(name.end) != item.last) continue
             for (segment in name.start until name.end step 2) guardCalls[tokens[segment].offset] = name.text
+            if (alias != null) {
+                addBinding(alias, scope, null, null, visibleFrom = scope.start, guardBuffer = name.text)
+            }
         }
+        scopes.add(scope)
+        return body + 1
     }
 
     private fun addBindings(index: Int, scope: Scope, parameterLayouts: Map<String, String>) {
@@ -664,15 +683,16 @@ internal class ExxSymbols(source: CharSequence) {
     }
 
     private fun addBinding(
-        alias: Token, scope: Scope, layout: String?, register: String,
-        type: Z80SymbolType = Z80SymbolType.PARAMETER, visibleFrom: Int = alias.offset
+        alias: Token, scope: Scope, layout: String?, register: String?,
+        type: Z80SymbolType = Z80SymbolType.PARAMETER, visibleFrom: Int = alias.offset, guardBuffer: String? = null
     ) {
-        if (visibleLocal(alias.text, alias.offset, false) != null) {
+        val checkOffset = if (guardBuffer == null) alias.offset else scope.start
+        if (visibleLocal(alias.text, checkOffset, false) != null) {
             val kind = if (type == Z80SymbolType.FLAG_ALIAS) "Flag result alias" else "Register alias"
             bindingErrors[alias.offset] = "$kind '${alias.text}' is already visible in this block"
             return
         }
-        locals.add(Local(declare(alias, type), scope, layout, register, visibleFrom))
+        locals.add(Local(declare(alias, type), scope, layout, register, visibleFrom, guardBuffer))
     }
 
     private fun addRelocation(operator: Int, scope: Scope) {
@@ -690,7 +710,7 @@ internal class ExxSymbols(source: CharSequence) {
         // A braceless branch ends with this statement. Its binding cannot affect the enclosing block.
         if (implicitBody) return
         val original = visibleLocal(alias.text, alias.offset, false) ?: return
-        if (original.register == null || original.register == destination.text ||
+        if ((original.register == null && original.guardBuffer == null) || original.register == destination.text ||
             original.symbol.type == Z80SymbolType.FLAG_ALIAS) return
         locals.add(original.copy(scope = scope, register = destination.text, visibleFrom = alias.offset + alias.text.length))
     }
@@ -777,9 +797,10 @@ internal class ExxSymbols(source: CharSequence) {
 
         val token = tokens[start]
         val local = visibleLocal(token.text, token.offset, false)
+        val localRegister = registerOf(local)
         val register = when (name.end - start) {
-            1 -> if (local != null) local.register else token.text.takeIf { token.isResultSlot() }
-            3 -> pairBytes(local?.register)?.let { (high, low) ->
+            1 -> if (local != null) localRegister else token.text.takeIf { token.isResultSlot() }
+            3 -> pairBytes(localRegister)?.let { (high, low) ->
                 when (tokens[start + 2].text) {
                     "hi" -> high
                     "lo" -> low
@@ -826,6 +847,8 @@ internal class ExxSymbols(source: CharSequence) {
                 (it.symbol.type == Z80SymbolType.LABEL) == label &&
                 (label || it.visibleFrom <= offset)
         }.maxWithOrNull(compareBy<Local> { it.scope.depth }.thenBy { if (label) 0 else it.visibleFrom })
+
+    private fun registerOf(local: Local?): String? = local?.register ?: local?.guardBuffer?.let(resolveGuardBuffer)
 
     private fun qualifyRaw(raw: Assembly, name: String, offset: Int): String =
         if (name.startsWith('@') || raw.source.moduleAt(offset).isEmpty()) name.removePrefix("@")

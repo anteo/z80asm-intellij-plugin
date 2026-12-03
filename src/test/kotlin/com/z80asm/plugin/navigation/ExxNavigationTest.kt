@@ -701,6 +701,81 @@ class ExxNavigationTest : BasePlatformTestCase() {
         assertNull(targets(source, "snapshot[0]", "snapshot"))
     }
 
+    fun testKeepGuardBufferAliasesUseScopedRegistersAndNavigateToDeclarations() {
+        val abi = myFixture.addFileToProject("buffers.abi", """
+            extern put(buffer → HL)
+            extern read(buffer → IX)
+            guard rom_bytes(const address, const size) stack(size, bytes → HL) {
+                save {}
+                restore {}
+            }
+        """.trimIndent())
+        myFixture.addFileToProject("api.abi", "use \"buffers.abi\"")
+        val file = myFixture.addFileToProject("demo.exx", """
+            use "api.abi"
+            const MESSAGE_LEN = 4
+            extern data message
+            guard map_window(const window) stack(4, snapshot → IX) {
+                save {}
+                restore {}
+            }
+            demo() {
+                keep(AF, rom_bytes(&message, MESSAGE_LEN) → text,
+                    map_window(1) → window_buffer) {
+                    put(text)
+                    read(window_buffer)
+                    keep(rom_bytes(&message, 2) → inner) {
+                        put(inner)
+                        read(window_buffer) // nested
+                    }
+                    put(text) // after nested keep
+                    put(inner) // outside nested keep
+                    read(text) // wrong register
+                }
+                put(text) // outside outer keep
+            }
+        """.trimIndent())
+
+        assertNull(PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java))
+        val text = target(file, "→ text,", "text")
+        val inner = target(file, "→ inner)", "inner")
+        val window = target(file, "→ window_buffer)", "window_buffer")
+        assertEquals(ExxTokens.GUARD_BUFFER_BINDING, text.node.treeParent.elementType)
+        assertEquals(ExxTokens.ARROW, target(file, "→ text,", "→").node.elementType)
+        assertEquals(Z80SymbolType.PARAMETER, Z80SymbolResolver.declarationAt(file, text.textOffset)?.type)
+        assertNull(text.reference)
+
+        val rom = target(abi, "guard rom_bytes", "rom_bytes")
+        val romCalls = listOf("rom_bytes(&message, MESSAGE_LEN)", "rom_bytes(&message, 2)")
+        for (call in romCalls) assertEquals(listOf(rom), targets(file, call, "rom_bytes"))
+        assertEquals(romCalls.map { offset(file, it, "rom_bytes") }.toSet(),
+            ReferencesSearch.search(rom, LocalSearchScope(file)).findAll().map { it.element.textOffset }.toSet())
+        assertEquals(listOf(target(file, "guard map_window", "map_window")),
+            targets(file, "map_window(1)", "map_window"))
+        assertEquals(listOf(target(file, "MESSAGE_LEN = 4", "MESSAGE_LEN")),
+            targets(file, "rom_bytes(&message, MESSAGE_LEN)", "MESSAGE_LEN"))
+
+        val textUses = listOf("put(text)\n", "put(text) // after nested keep", "read(text) // wrong register")
+        for (use in textUses) assertEquals(listOf(text), targets(file, use, "text"))
+        assertEquals(textUses.map { offset(file, it, "text") }.toSet(),
+            ReferencesSearch.search(text, LocalSearchScope(file)).findAll().map { it.element.textOffset }.toSet())
+        assertEquals(listOf(inner), targets(file, "put(inner)\n", "inner"))
+        assertEquals(listOf(window), targets(file, "read(window_buffer) // nested", "window_buffer"))
+        assertNull(targets(file, "put(inner) // outside nested keep", "inner"))
+        assertNull(targets(file, "put(text) // outside outer keep", "text"))
+        assertNull(Z80SymbolResolver.exxCallArgumentError(file, offset(file, "put(text)\n", "text")))
+        assertNull(Z80SymbolResolver.exxCallArgumentError(file, offset(file, "read(window_buffer)", "window_buffer")))
+        assertEquals("Argument expects IX, got HL",
+            Z80SymbolResolver.exxCallArgumentError(file, offset(file, "read(text) // wrong register", "text")))
+    }
+
+    fun testKeepGuardBufferBindingRequiresACall() {
+        val file = myFixture.addFileToProject("invalid.exx", "demo() { keep(HL → text) { put(text) } }")
+        assertEquals("A keep buffer binding requires a guard call",
+            PsiTreeUtil.findChildOfType(file, PsiErrorElement::class.java)?.errorDescription)
+        assertNull(Z80SymbolResolver.declarationAt(file, offset(file, "→ text", "text")))
+    }
+
     fun testTryChecksGuaranteedOutputsAndAllowsOnlyCarryToBeOmitted() {
         val abi = myFixture.addFileToProject("calls.abi", """
             extern (A, CF, DE) write(limit → DE = 0)

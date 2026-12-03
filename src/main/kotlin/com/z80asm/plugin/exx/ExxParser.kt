@@ -125,7 +125,29 @@ internal class ExxParser : PsiParser {
         }
 
         private fun parseControlStatement(depth: Int): Boolean =
-            parseTry(depth, allowBlock = true) || parseUnroll(depth) || parseConditionalOrLoop(depth)
+            parseTry(depth, allowBlock = true) || parseUnroll(depth) || parseKeep(depth) || parseConditionalOrLoop(depth)
+
+        private fun parseKeep(depth: Int): Boolean {
+            if (!take("keep")) return false
+            if (token == "(") delimited(")") { parseKeepArgument(depth + 1) }
+            else builder.error("Expected '(' after keep")
+            if (take("{")) parseItems(depth + 1) else builder.error("Expected a keep block")
+            return true
+        }
+
+        private fun parseKeepArgument(depth: Int): Boolean {
+            val binding = builder.mark()
+            val kind = expression(minimum = 0, grouped = true, depth = depth)
+            if (kind == null || !take("→")) {
+                binding.drop()
+                return kind != null
+            }
+            if (kind != ExpressionKind.CALL) builder.error("A keep buffer binding requires a guard call")
+            if (ALIAS_NAMES.contains(builder.tokenType)) builder.advanceLexer()
+            else builder.error("Expected a buffer alias after '→'")
+            binding.done(ExxTokens.GUARD_BUFFER_BINDING)
+            return true
+        }
 
         private fun parseConditionalOrLoop(depth: Int): Boolean {
             val keyword = token
@@ -169,7 +191,7 @@ internal class ExxParser : PsiParser {
                 clause.done(ExxTokens.ASSIGNMENT)
             } else {
                 clause.drop()
-                if (operation && kind != ExpressionKind.OPERATION) {
+                if (operation && (kind == null || kind == ExpressionKind.VALUE)) {
                     builder.error("Expected an assignment, update, or call in the for header")
                 } else if (kind == null) builder.error("Expected a for condition")
             }
@@ -198,7 +220,7 @@ internal class ExxParser : PsiParser {
                     builder.advanceLexer()
                     if (!lineBreak()) parse(depth = depth)
                 }
-                "keep", "stack", "asm" -> {
+                "stack", "asm" -> {
                     if (token != "stack") builder.advanceLexer()
                     parse(depth = depth)
                     if (take("→") || take("->")) parse(depth = depth)
@@ -309,7 +331,11 @@ internal class ExxParser : PsiParser {
                     else -> break
                 }
                 postfix = true
-                kind = if (suffix == "(" || suffix == "++" || suffix == "--") ExpressionKind.OPERATION else ExpressionKind.VALUE
+                kind = when (suffix) {
+                    "(" -> ExpressionKind.CALL
+                    "++", "--" -> ExpressionKind.OPERATION
+                    else -> ExpressionKind.VALUE
+                }
             }
             if (postfix) term.done(ExxTokens.POSTFIX_EXPRESSION) else term.drop()
             return kind
@@ -395,7 +421,7 @@ internal class ExxParser : PsiParser {
         }
     }
 
-    private enum class ExpressionKind { VALUE, OPERATION }
+    private enum class ExpressionKind { VALUE, CALL, OPERATION }
 
     private companion object {
         const val MAX_DEPTH = 128

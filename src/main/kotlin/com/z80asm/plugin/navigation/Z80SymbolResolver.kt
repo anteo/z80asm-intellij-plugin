@@ -74,7 +74,11 @@ object Z80SymbolResolver {
 
     private fun exxSymbols(file: PsiFile): ExxSymbols =
         CachedValuesManager.getManager(file.project).getCachedValue(file, EXX_SYMBOLS_KEY, {
-            CachedValueProvider.Result.create(ExxSymbols(file.viewProvider.contents), file)
+            val symbols = ExxSymbols(file.viewProvider.contents) { name ->
+                // Look up imported guard contracts only when an alias's register is needed.
+                visibleExxGuards(file, name).singleOrNull()?.second?.bufferRegister
+            }
+            CachedValueProvider.Result.create(symbols, file)
         }, false)
 
     internal fun isInsideExxProcedure(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isInsideProcedure(offset)
@@ -230,6 +234,9 @@ object Z80SymbolResolver {
 
     private fun abiIdentity(file: PsiFile) = file.virtualFile?.let { it.canonicalFile ?: it }
 
+    private fun visibleExxGuards(file: PsiFile, name: String): List<Pair<PsiFile, ExxSymbols.GuardDefinition>> =
+        exxVisibleFiles(file).flatMap { owner -> exxSymbols(owner).guardDefinitions(name).map { owner to it } }
+
     internal fun isCyclicAbiUse(file: PsiFile, path: String): Boolean =
         findAbiFile(file, path)?.let { target ->
             val source = abiIdentity(file)
@@ -316,9 +323,7 @@ object Z80SymbolResolver {
         val lookup = if (offset == null) name else {
             source.viaReference(offset)?.let { return findViaDefinitions(project, it) }
             source.guardCall(offset)?.let { guard ->
-                return exxVisibleFiles(file).flatMap { owner ->
-                    exxSymbols(owner).guardDefinitions(guard).map { toDefinition(owner, it, guard) }
-                }
+                return visibleExxGuards(file, guard).map { (owner, definition) -> toDefinition(owner, definition.symbol, guard) }
             }
             if (source.isContextualKeyword(offset)) return emptyList()
             source.localDefinitions(name, offset).takeIf { it.isNotEmpty() }?.let { locals ->
