@@ -38,6 +38,7 @@ internal class ExxSymbols(source: CharSequence) {
     private val imports = mutableListOf<Z80SourceSymbol>()
     private val paths = linkedMapOf<Int, String>()
     private val memberTypes = mutableMapOf<Int, String>()
+    private val bitFields = mutableSetOf<Int>()
     private val literalFields = mutableMapOf<Int, String>()
     private val procedureNames = mutableSetOf<String>()
     private val optionalResultMarkers = mutableSetOf<Int>()
@@ -226,6 +227,7 @@ internal class ExxSymbols(source: CharSequence) {
     }
     fun abiPaths(): Map<Int, String> = paths
     fun memberType(offset: Int): String? = memberTypes[offset]
+    fun isBitField(offset: Int): Boolean = offset in bitFields
     fun isProcedure(name: String): Boolean = name in procedureNames
     fun isInsideProcedure(offset: Int): Boolean {
         val index = procedureBodies.binarySearchBy(offset) { it.first }
@@ -339,7 +341,7 @@ internal class ExxSymbols(source: CharSequence) {
                 global(token, Z80SymbolType.STRUCT, name.text)
                 val afterSize = name.end + 2
                 return if (tokens.getOrNull(afterSize)?.text == "{") {
-                    group(afterSize) { field(it, name.text) }
+                    group(afterSize) { field(it, name.text, allowBits = true) }
                 } else afterSize
             }
             "field" -> if (separator == "{") {
@@ -351,12 +353,30 @@ internal class ExxSymbols(source: CharSequence) {
         return name.end
     }
 
-    private fun field(start: Int, owner: String): Int {
+    private fun field(start: Int, owner: String, allowBits: Boolean = false): Int {
         val name = qualifiedAt(start) ?: return start + 1
         if (tokens.getOrNull(name.end)?.text != ":") return name.end
         val token = tokens[name.end - 1]
-        global(token, Z80SymbolType.FIELD, if (owner.isEmpty()) name.text else "$owner.${name.text}")
-        val type = qualifiedAt(name.end + 1) ?: return name.end + 1
+        val qualifiedName = if (owner.isEmpty()) name.text else "$owner.${name.text}"
+        val type = qualifiedAt(name.end + 1)
+        if (type?.text == "bits" && tokens.getOrNull(type.end)?.text == "[") {
+            val high = type.end + 1
+            val validRange = tokens.getOrNull(high)?.type == ExxTokens.NUMBER &&
+                tokens.getOrNull(high + 1)?.text == ":" &&
+                tokens.getOrNull(high + 2)?.type == ExxTokens.NUMBER &&
+                tokens.getOrNull(high + 3)?.text == "]"
+            when {
+                !allowBits -> bindingErrors[tokens[type.start].offset] = "Bit fields belong inside a sized layout"
+                !validRange -> bindingErrors[tokens[type.start].offset] = "Expected integer bounds in bits[high:low]"
+                else -> {
+                    global(token, Z80SymbolType.FIELD, qualifiedName)
+                    bitFields.add(token.offset)
+                }
+            }
+            return if (validRange) high + 4 else high
+        }
+        global(token, Z80SymbolType.FIELD, qualifiedName)
+        if (type == null) return name.end + 1
         memberTypes[token.offset] = type.text
         recordTypeReference(type)
         return type.end

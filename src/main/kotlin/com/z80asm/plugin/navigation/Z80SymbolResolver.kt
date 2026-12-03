@@ -163,6 +163,8 @@ object Z80SymbolResolver {
     internal fun isExxExternal(file: PsiFile, offset: Int): Boolean =
         file.language == ExxLanguage && exxSymbols(file).isExternalDeclaration(offset)
 
+    internal fun isExxBitField(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isBitField(offset)
+
     internal fun isExxContextualReference(file: PsiFile, offset: Int): Boolean = exxSymbols(file).isContextualReference(offset)
 
     internal fun refersToExxExternal(source: PsiElement, name: String, target: PsiElement): Boolean {
@@ -333,7 +335,11 @@ object Z80SymbolResolver {
             val matches = findCandidates(project, name.substringAfterLast('.')) {
                 it.fileType == ExxFileType && (includeAbi || it.extension.equals("exx", true))
             }
-                .flatMap { file -> exxSymbols(file).globalDefinitions(name).map { toDefinition(file, it, name) } }
+                .flatMap { file ->
+                    val symbols = exxSymbols(file)
+                    symbols.globalDefinitions(name).filterNot { symbols.isBitField(it.offset) }
+                        .map { toDefinition(file, it, name) }
+                }
             if (matches.isNotEmpty()) return matches
         }
         return emptyList()
@@ -485,9 +491,9 @@ object Z80SymbolResolver {
                     val memberType = if (owner.language == ExxLanguage) exxSymbols(owner).memberType(definition.offset)
                         else null
                     if (memberType == null) emptyList() else {
-                        visibleExxDefinitions(exxVisibleFiles(owner), "$memberType.$suffix").map { (source, field) ->
-                            toDefinition(source, field, field.name)
-                        }
+                        visibleExxDefinitions(exxVisibleFiles(owner), "$memberType.$suffix")
+                            .filterNot { (source, field) -> isExxBitField(source, field.offset) }
+                            .map { (source, field) -> toDefinition(source, field, field.name) }
                     }
                 }
                 if (matches.isNotEmpty()) return matches.distinctBy { it.element }
@@ -607,7 +613,7 @@ object Z80SymbolResolver {
         fun fields(files: List<PsiFile>, remaining: String, layout: String? = null): List<Pair<PsiFile, Z80SourceSymbol>> =
             files.flatMap { owner ->
                 val source = exxSymbols(owner)
-                source.globals().filter { it.type == Z80SymbolType.FIELD }.flatMap field@{ field ->
+                source.globals().filter { it.type == Z80SymbolType.FIELD && !source.isBitField(it.offset) }.flatMap field@{ field ->
                     val fieldName = if (layout == null) field.name else {
                         field.name.removePrefix("$layout.").takeIf { it != field.name } ?: return@field emptyList()
                     }

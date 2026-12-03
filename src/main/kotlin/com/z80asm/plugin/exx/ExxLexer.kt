@@ -128,6 +128,7 @@ class ExxLexer : LexerBase() {
         in FLAGS -> ExxTokens.FLAG
         in REGISTERS -> ExxTokens.REGISTER
         "u8", "u16" -> ExxTokens.TYPE
+        "bits" -> if (followingCharacter() == '[') ExxTokens.TYPE else ExxTokens.NAME
         else -> ExxTokens.NAME
     }
 

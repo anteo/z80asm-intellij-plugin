@@ -14,7 +14,9 @@ internal class ExxParser : PsiParser {
         val expressions = Expressions(builder)
         while (!builder.eof()) {
             ProgressManager.checkCanceled()
-            if (!expressions.parseViaClause() && !expressions.parse()) builder.advanceLexer()
+            if (!expressions.parseViaClause() && !expressions.parseBitRange() && !expressions.parse()) {
+                builder.advanceLexer()
+            }
         }
         file.done(root)
         return builder.treeBuilt
@@ -33,6 +35,19 @@ internal class ExxParser : PsiParser {
                 if (token == "(" && !lineBreak()) delimited(")", 0)
             }
             clause.done(ExxTokens.VIA_CLAUSE)
+            return true
+        }
+
+        fun parseBitRange(): Boolean {
+            if (builder.tokenType != ExxTokens.TYPE || token != "bits") return false
+            val range = builder.mark()
+            builder.advanceLexer()
+            if (take("[")) {
+                if (builder.tokenType == ExxTokens.NUMBER) builder.advanceLexer()
+                if (take(":") && builder.tokenType == ExxTokens.NUMBER) builder.advanceLexer()
+                take("]")
+            }
+            range.done(ExxTokens.BIT_RANGE)
             return true
         }
 

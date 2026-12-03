@@ -32,6 +32,7 @@ class ExxReferencesSearch : QueryExecutorBase<PsiReference, ReferencesSearch.Sea
             return
         }
         val field = (target as? Z80SymbolPsi)?.declaration()?.takeIf { it.type == Z80SymbolType.FIELD } ?: return
+        if (Z80SymbolResolver.isExxBitField(target.containingFile, field.offset)) return
         val asmFiles = GlobalSearchScope.getScopeRestrictedByFileTypes(
             GlobalSearchScope.allScope(target.project), Z80FileType
         )
